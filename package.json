@@ -14,7 +14,8 @@
     "build": "tsc",
     "build:electron": "tsc && electron-builder",
     "electron:dev": "tsc && electron . --dev",
-    "electron:build": "tsc && electron-builder"
+    "electron:build": "tsc && electron-builder",
+    "postinstall": "node -e \"const fs=require('fs'),path=require('path'),d=path.join('node_modules','openclaw','dist','control-ui','assets');if(fs.existsSync(d))for(const f of fs.readdirSync(d))if(f.startsWith('index-')&&f.endsWith('.js')){const p=path.join(d,f),s=fs.readFileSync(p,'utf8'),n=s.replace(/[|][|]!![a-zA-Z0-9_]+[.]selectedSession[?][.]hasActiveRun/g,'').replace(/[a-zA-Z0-9_]+[.]selectedSession[?][.]hasActiveRun[?].Finish the active run before creating a new session.:/g,'').replace(/render[(][)][{]let [a-zA-Z0-9_]+=this[.]props;if[(]![a-zA-Z0-9_]+[)]return [a-zA-Z0-9_]+;let [a-zA-Z0-9_]+=[a-zA-Z0-9_]+[.]updateAvailable/g,m=>m.replace(/if[(]![a-zA-Z0-9_]+[)]/,''));if(n!==s)fs.writeFileSync(p,n,'utf8')}\""
   },
   "dependencies": {
     "openclaw": "2026.7.1",
