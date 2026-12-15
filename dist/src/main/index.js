@@ -700,6 +700,22 @@ function createWindow() {
             shell.openExternal(url);
         return { action: 'deny' };
     });
+    mainWindow.webContents.on('did-finish-load', () => {
+        if (!mainWindow || mainWindow.isDestroyed())
+            return;
+        const currentUrl = mainWindow.webContents.getURL();
+        if (!currentUrl.startsWith(`http://127.0.0.1:${gatewayPort}`))
+            return;
+        mainWindow.webContents.insertCSS(`
+      .chat-sidebar > div {
+        flex: 1;
+        min-height: 0;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+      }
+    `).catch(() => { });
+    });
     loadAppPage();
 }
 function loadAppPage() {
