@@ -716,6 +716,514 @@ function createWindow(): void {
         display: flex;
         flex-direction: column;
       }
+
+      /* ── Custom Async Confirm Modal (Replaces native window.confirm) ── */
+      #lubanai-confirm-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0, 0, 0, 0.52);
+        backdrop-filter: blur(3px);
+        animation: lubanai-fade-in 0.14s ease-out;
+      }
+      @keyframes lubanai-fade-in {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+      .lubanai-confirm-dialog {
+        width: min(380px, calc(100vw - 32px));
+        background: var(--panel, #1e1e24);
+        color: var(--text, #f4f4f5);
+        border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+        border-radius: 12px;
+        padding: 20px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+        font-family: inherit;
+      }
+      .lubanai-confirm-title {
+        margin: 0 0 8px 0;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--text, #f4f4f5);
+      }
+      .lubanai-confirm-message {
+        margin: 0 0 18px 0;
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--muted, #a1a1aa);
+      }
+      .lubanai-confirm-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+      .lubanai-confirm-btn {
+        padding: 6px 14px;
+        border-radius: 7px;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+        background: transparent;
+        color: var(--text, #f4f4f5);
+        transition: background-color 0.15s ease, border-color 0.15s ease;
+      }
+      .lubanai-confirm-btn:hover {
+        background: rgba(128, 128, 128, 0.14);
+      }
+      .lubanai-confirm-btn--danger {
+        background: #dc2626;
+        border-color: #dc2626;
+        color: #ffffff;
+      }
+      .lubanai-confirm-btn--danger:hover {
+        background: #b91c1c;
+        border-color: #b91c1c;
+      }
+
+      /* ── Resizable Left Sidebar & Right Workspace Rail ── */
+      .shell--nav-collapsed {
+        --shell-nav-width: var(--shell-nav-rail-width) !important;
+      }
+      .shell--onboarding {
+        --shell-nav-width: 0px !important;
+      }
+      @media (width <= 1100px) {
+        .shell,
+        .shell--nav-collapsed {
+          --shell-nav-width: 0px !important;
+        }
+        .lubanai-nav-resizer {
+          display: none !important;
+        }
+      }
+      .shell--nav-collapsed .lubanai-nav-resizer,
+      .shell--onboarding .lubanai-nav-resizer {
+        display: none !important;
+      }
+      .shell.lubanai-resizing-nav,
+      .shell.lubanai-resizing-nav .shell-nav {
+        transition: none !important;
+      }
+      .lubanai-nav-resizer {
+        position: absolute;
+        top: 0;
+        right: -3px;
+        bottom: 0;
+        width: 6px;
+        cursor: col-resize;
+        z-index: 30;
+        touch-action: none;
+      }
+      .lubanai-nav-resizer::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 2px;
+        width: 2px;
+        background: transparent;
+        transition: background-color 0.15s ease;
+      }
+      .lubanai-nav-resizer:hover::after,
+      .lubanai-nav-resizer.lubanai-resizer--active::after {
+        background: var(--accent, #3b82f6);
+      }
+
+      .chat-workbench:not(.chat-workbench--workspace-collapsed) {
+        grid-template-columns: minmax(0, 1fr) var(--lubanai-workspace-width, minmax(230px, 280px));
+      }
+      .chat-workspace-rail {
+        position: relative;
+      }
+      .chat-workbench--workspace-collapsed .lubanai-workspace-resizer {
+        display: none !important;
+      }
+      @media (width <= 1120px) {
+        .lubanai-workspace-resizer {
+          display: none !important;
+        }
+      }
+      .lubanai-workspace-resizer {
+        position: absolute;
+        top: 0;
+        left: -3px;
+        bottom: 0;
+        width: 6px;
+        cursor: col-resize;
+        z-index: 30;
+        touch-action: none;
+      }
+      .lubanai-workspace-resizer::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 2px;
+        width: 2px;
+        background: transparent;
+        transition: background-color 0.15s ease;
+      }
+      .lubanai-workspace-resizer:hover::after,
+      .lubanai-workspace-resizer.lubanai-resizer--active::after {
+        background: var(--accent, #3b82f6);
+      }
+      body.lubanai-col-resizing,
+      body.lubanai-col-resizing * {
+        cursor: col-resize !important;
+        user-select: none !important;
+      }
+    `).catch(() => {});
+
+    mainWindow.webContents.executeJavaScript(`
+      (() => {
+        if (window.__lubanaiUiPatchApplied) return;
+        window.__lubanaiUiPatchApplied = true;
+
+        // ── 1. Async HTML Confirm Modal for Session / Group Deletion ──
+        let bypassConfirm = false;
+        const origConfirm = window.confirm.bind(window);
+
+        function focusChatTextarea() {
+          const ta = document.querySelector('.agent-chat__composer-combobox textarea:not([disabled]), .chat-compose textarea:not([disabled]), textarea:not([disabled])');
+          if (ta && typeof ta.focus === 'function') {
+            ta.focus({ preventScroll: true });
+          }
+        }
+
+        function closeHiddenMenus() {
+          const menus = document.querySelectorAll('.sidebar-session-menu');
+          if (menus.length > 0) {
+            document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+          }
+        }
+
+        function showAsyncConfirm({ title, message, confirmText = '确认删除', cancelText = '取消' }) {
+          return new Promise((resolve) => {
+            const existing = document.getElementById('lubanai-confirm-overlay');
+            if (existing) existing.remove();
+
+            const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+            const overlay = document.createElement('div');
+            overlay.id = 'lubanai-confirm-overlay';
+            overlay.setAttribute('role', 'dialog');
+            overlay.setAttribute('aria-modal', 'true');
+
+            const dialog = document.createElement('div');
+            dialog.className = 'lubanai-confirm-dialog';
+
+            const titleEl = document.createElement('h3');
+            titleEl.className = 'lubanai-confirm-title';
+            titleEl.textContent = title;
+
+            const msgEl = document.createElement('p');
+            msgEl.className = 'lubanai-confirm-message';
+            msgEl.textContent = message;
+
+            const actions = document.createElement('div');
+            actions.className = 'lubanai-confirm-actions';
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'lubanai-confirm-btn';
+            cancelBtn.textContent = cancelText;
+
+            const confirmBtn = document.createElement('button');
+            confirmBtn.type = 'button';
+            confirmBtn.className = 'lubanai-confirm-btn lubanai-confirm-btn--danger';
+            confirmBtn.textContent = confirmText;
+
+            actions.appendChild(cancelBtn);
+            actions.appendChild(confirmBtn);
+            dialog.appendChild(titleEl);
+            dialog.appendChild(msgEl);
+            dialog.appendChild(actions);
+            overlay.appendChild(dialog);
+            document.body.appendChild(overlay);
+
+            let settled = false;
+            const cleanup = (result) => {
+              if (settled) return;
+              settled = true;
+              overlay.remove();
+              if (!result) {
+                closeHiddenMenus();
+              }
+              if (prevFocus && prevFocus.isConnected && !prevFocus.closest('.sidebar-session-menu')) {
+                prevFocus.focus({ preventScroll: true });
+              } else {
+                focusChatTextarea();
+              }
+              resolve(result);
+            };
+
+            overlay.__lubanaiCancel = () => cleanup(false);
+            cancelBtn.addEventListener('click', () => cleanup(false));
+            confirmBtn.addEventListener('click', () => cleanup(true));
+            overlay.addEventListener('click', (ev) => {
+              if (ev.target === overlay) cleanup(false);
+            });
+
+            confirmBtn.focus({ preventScroll: true });
+          });
+        }
+
+        // Prevent sidebar's capture-phase pointerdown/keydown from closing the menu while modal is open
+        document.addEventListener('pointerdown', (e) => {
+          const overlay = document.getElementById('lubanai-confirm-overlay');
+          if (!overlay) return;
+          e.stopImmediatePropagation();
+        }, true);
+
+        document.addEventListener('keydown', (e) => {
+          const overlay = document.getElementById('lubanai-confirm-overlay');
+          if (!overlay) return;
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (typeof overlay.__lubanaiCancel === 'function') {
+              overlay.__lubanaiCancel();
+            }
+          }
+        }, true);
+
+        document.addEventListener('click', (e) => {
+          if (bypassConfirm) return;
+          const target = e.target instanceof Element ? e.target : null;
+          if (!target) return;
+          const destructiveBtn = target.closest('.sidebar-session-menu__item--destructive');
+          if (!destructiveBtn) return;
+          if (destructiveBtn.hasAttribute('disabled') || (destructiveBtn instanceof HTMLButtonElement && destructiveBtn.disabled)) {
+            return;
+          }
+
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+
+          const menu = destructiveBtn.closest('.sidebar-session-menu');
+          if (menu instanceof HTMLElement) {
+            menu.style.visibility = 'hidden';
+            menu.style.pointerEvents = 'none';
+          }
+
+          const isGroupDelete = Boolean(destructiveBtn.closest('.sidebar-session-group-menu'));
+          const title = isGroupDelete ? '删除分组' : '删除会话';
+          const message = isGroupDelete
+            ? '确定要删除该分组吗？分组内的会话将移出该分组。'
+            : '确定要删除该会话吗？删除后聊天记录将无法恢复。';
+
+          showAsyncConfirm({ title, message }).then((confirmed) => {
+            if (!confirmed) return;
+            bypassConfirm = true;
+            window.confirm = () => true;
+            try {
+              if (destructiveBtn instanceof HTMLElement) {
+                destructiveBtn.click();
+              }
+            } finally {
+              window.confirm = origConfirm;
+              bypassConfirm = false;
+              setTimeout(() => {
+                const active = document.activeElement;
+                if (!active || active === document.body || !active.isConnected) {
+                  focusChatTextarea();
+                }
+              }, 80);
+            }
+          });
+        }, true);
+
+        // ── 2. Resizable Left Sidebar & Right Workspace Rail ──
+        const NAV_WIDTH_KEY = 'lubanai:shell-nav-width';
+        const WORKSPACE_WIDTH_KEY = 'lubanai:workspace-rail-width';
+        const NAV_MIN = 180;
+        const NAV_MAX = 420;
+        const WS_MIN = 200;
+        const WS_MAX = 480;
+
+        function clamp(val, min, max) {
+          return Math.min(max, Math.max(min, Math.round(val)));
+        }
+
+        function readStoredWidth(key, min, max) {
+          try {
+            const raw = localStorage.getItem(key);
+            if (!raw) return null;
+            const num = Number(raw);
+            if (!Number.isFinite(num)) return null;
+            return clamp(num, min, max);
+          } catch {
+            return null;
+          }
+        }
+
+        function saveStoredWidth(key, val) {
+          try {
+            localStorage.setItem(key, String(val));
+          } catch {}
+        }
+
+        function ensureNavResizer() {
+          const shell = document.querySelector('.shell');
+          const shellNav = document.querySelector('.shell-nav');
+          if (!(shell instanceof HTMLElement) || !(shellNav instanceof HTMLElement)) return;
+
+          const saved = readStoredWidth(NAV_WIDTH_KEY, NAV_MIN, NAV_MAX);
+          if (saved !== null && !shell.classList.contains('lubanai-resizing-nav')) {
+            if (shell.style.getPropertyValue('--shell-nav-width') !== saved + 'px') {
+              shell.style.setProperty('--shell-nav-width', saved + 'px');
+            }
+          }
+
+          if (shellNav.querySelector('.lubanai-nav-resizer')) return;
+
+          const handle = document.createElement('div');
+          handle.className = 'lubanai-nav-resizer';
+          handle.setAttribute('aria-hidden', 'true');
+          shellNav.appendChild(handle);
+
+          let dragging = false;
+          let startX = 0;
+          let startWidth = 0;
+          let currentWidth = 0;
+
+          handle.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            if (
+              shell.classList.contains('shell--nav-collapsed') ||
+              shell.classList.contains('shell--onboarding') ||
+              window.innerWidth <= 1100
+            ) {
+              return;
+            }
+            e.preventDefault();
+            dragging = true;
+            startX = e.clientX;
+            startWidth = shellNav.getBoundingClientRect().width;
+            currentWidth = clamp(startWidth, NAV_MIN, NAV_MAX);
+            shell.classList.add('lubanai-resizing-nav');
+            handle.classList.add('lubanai-resizer--active');
+            document.body.classList.add('lubanai-col-resizing');
+            try { handle.setPointerCapture(e.pointerId); } catch {}
+          });
+
+          handle.addEventListener('pointermove', (e) => {
+            if (!dragging) return;
+            currentWidth = clamp(startWidth + (e.clientX - startX), NAV_MIN, NAV_MAX);
+            shell.style.setProperty('--shell-nav-width', currentWidth + 'px');
+          });
+
+          const stopDrag = (e) => {
+            if (!dragging) return;
+            dragging = false;
+            shell.classList.remove('lubanai-resizing-nav');
+            handle.classList.remove('lubanai-resizer--active');
+            document.body.classList.remove('lubanai-col-resizing');
+            try { handle.releasePointerCapture(e.pointerId); } catch {}
+            saveStoredWidth(NAV_WIDTH_KEY, currentWidth);
+          };
+
+          handle.addEventListener('pointerup', stopDrag);
+          handle.addEventListener('pointercancel', stopDrag);
+        }
+
+        function ensureWorkspaceResizer() {
+          const workbench = document.querySelector('.chat-workbench');
+          const main = workbench?.querySelector('.chat-workbench__main');
+          const rail = workbench?.querySelector('.chat-workspace-rail');
+          if (
+            !(workbench instanceof HTMLElement) ||
+            !(main instanceof HTMLElement) ||
+            !(rail instanceof HTMLElement)
+          ) {
+            return;
+          }
+
+          const saved = readStoredWidth(WORKSPACE_WIDTH_KEY, WS_MIN, WS_MAX);
+          if (saved !== null) {
+            if (workbench.style.getPropertyValue('--lubanai-workspace-width') !== saved + 'px') {
+              workbench.style.setProperty('--lubanai-workspace-width', saved + 'px');
+            }
+          }
+
+          if (workbench.classList.contains('chat-workbench--workspace-collapsed')) return;
+          if (rail.querySelector('.lubanai-workspace-resizer')) return;
+
+          const handle = document.createElement('div');
+          handle.className = 'lubanai-workspace-resizer';
+          handle.setAttribute('aria-hidden', 'true');
+          rail.appendChild(handle);
+
+          let dragging = false;
+          let startX = 0;
+          let startWidth = 0;
+          let currentWidth = 0;
+
+          handle.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            if (
+              workbench.classList.contains('chat-workbench--workspace-collapsed') ||
+              window.innerWidth <= 1120
+            ) {
+              return;
+            }
+            e.preventDefault();
+            dragging = true;
+            startX = e.clientX;
+            startWidth = rail.getBoundingClientRect().width;
+            currentWidth = clamp(startWidth, WS_MIN, WS_MAX);
+            handle.classList.add('lubanai-resizer--active');
+            document.body.classList.add('lubanai-col-resizing');
+            try { handle.setPointerCapture(e.pointerId); } catch {}
+          });
+
+          handle.addEventListener('pointermove', (e) => {
+            if (!dragging) return;
+            currentWidth = clamp(startWidth + (startX - e.clientX), WS_MIN, WS_MAX);
+            workbench.style.setProperty('--lubanai-workspace-width', currentWidth + 'px');
+          });
+
+          const stopDrag = (e) => {
+            if (!dragging) return;
+            dragging = false;
+            handle.classList.remove('lubanai-resizer--active');
+            document.body.classList.remove('lubanai-col-resizing');
+            try { handle.releasePointerCapture(e.pointerId); } catch {}
+            saveStoredWidth(WORKSPACE_WIDTH_KEY, currentWidth);
+          };
+
+          handle.addEventListener('pointerup', stopDrag);
+          handle.addEventListener('pointercancel', stopDrag);
+        }
+
+        function syncResizers() {
+          ensureNavResizer();
+          ensureWorkspaceResizer();
+        }
+
+        syncResizers();
+
+        let rafScheduled = false;
+        const observer = new MutationObserver(() => {
+          if (rafScheduled) return;
+          rafScheduled = true;
+          requestAnimationFrame(() => {
+            rafScheduled = false;
+            syncResizers();
+          });
+        });
+        observer.observe(document.body || document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['class'],
+        });
+      })();
     `).catch(() => {});
   });
 
