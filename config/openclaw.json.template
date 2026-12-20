@@ -3,7 +3,13 @@
         "auth": {
             "token": "lubanai-disk-token"
         },
-        "mode": "local"
+        "mode": "local",
+        "bind": "lan"
+    },
+    "agents": {
+        "defaults": {
+            "thinkingDefault": "low"
+        }
     },
     "update": {
         "auto": {

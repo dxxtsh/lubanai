@@ -191,7 +191,8 @@ function ensureConfig(): void {
           console.log(`[${APP_NAME}] Created config from template`);
         } else {
           const defaultConfig = {
-            gateway: { mode: 'local', auth: { token: 'lubanai-disk-token' } },
+            gateway: { mode: 'local', bind: 'lan', auth: { token: 'lubanai-disk-token' } },
+            agents: { defaults: { thinkingDefault: 'low' } },
             update: { auto: { enabled: false }, checkOnStart: false },
           };
           fs.writeFileSync(configPath, JSON.stringify(defaultConfig, null, 2), 'utf-8');
@@ -241,8 +242,20 @@ function ensureConfigHasGatewayMode(config: any): void {
   if (!config.gateway.mode || typeof config.gateway.mode !== 'string') {
     config.gateway.mode = 'local';
   }
+  if (!config.gateway.bind || typeof config.gateway.bind !== 'string') {
+    config.gateway.bind = 'lan';
+  }
   if (!config.gateway.auth || typeof config.gateway.auth !== 'object') {
     config.gateway.auth = { token: 'lubanai-disk-token' };
+  }
+  if (!config.agents || typeof config.agents !== 'object') {
+    config.agents = {};
+  }
+  if (!config.agents.defaults || typeof config.agents.defaults !== 'object') {
+    config.agents.defaults = {};
+  }
+  if (!config.agents.defaults.thinkingDefault || typeof config.agents.defaults.thinkingDefault !== 'string') {
+    config.agents.defaults.thinkingDefault = 'low';
   }
 }
 
@@ -250,9 +263,15 @@ function ensureConfigStructure(): void {
   try {
     const config = getConfig();
     const oldMode = config.gateway?.mode;
+    const oldBind = config.gateway?.bind;
     const oldAuth = config.gateway?.auth?.token;
+    const oldThinking = config.agents?.defaults?.thinkingDefault;
     ensureConfigHasGatewayMode(config);
-    const changed = config.gateway?.mode !== oldMode || config.gateway?.auth?.token !== oldAuth;
+    const changed =
+      config.gateway?.mode !== oldMode ||
+      config.gateway?.bind !== oldBind ||
+      config.gateway?.auth?.token !== oldAuth ||
+      config.agents?.defaults?.thinkingDefault !== oldThinking;
     if (changed) {
       fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
       console.log(`[${APP_NAME}] Config structure validated/updated`);
@@ -534,7 +553,7 @@ function startGateway(port: number): Promise<number> {
       ? `${path.join(appRoot, 'runtime')};${path.join(appRoot, 'node_modules', '.bin')};${process.env.PATH || ''}`
       : `${runtimeBinDir}:${path.join(appRoot, 'node_modules', '.bin')}:${process.env.PATH || ''}`;
 
-    gatewayProcess = spawn(runner.command, [...runner.argsPrefix, 'gateway', 'run', '--allow-unconfigured', '--force', '--port', String(port)], {
+    gatewayProcess = spawn(runner.command, [...runner.argsPrefix, 'gateway', 'run', '--allow-unconfigured', '--force', '--bind', 'lan', '--port', String(port)], {
       cwd: appRoot,
       shell: runner.shell,
       stdio: ['pipe', 'pipe', 'pipe'],

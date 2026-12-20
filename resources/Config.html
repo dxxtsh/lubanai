@@ -568,7 +568,7 @@ function buildOpenClawConfig(provider, base, model, apiKey) {
         return {
             ...baseConfig,
             env: { ZAI_API_KEY: apiKey },
-            agents: { defaults: { model: { primary: 'zai/' + model } } }
+            agents: { defaults: { model: { primary: 'zai/' + model }, thinkingDefault: 'low' } }
         };
     }
 
@@ -585,7 +585,8 @@ function buildOpenClawConfig(provider, base, model, apiKey) {
                     models: [{
                         id: model,
                         name: model,
-                        reasoning: false,
+                        reasoning: true,
+                        compat: { thinkingFormat: 'qwen-chat-template' },
                         input: modelInputs,
                         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
                         contextWindow: 128000,
@@ -594,7 +595,7 @@ function buildOpenClawConfig(provider, base, model, apiKey) {
                 }
             }
         },
-        agents: { defaults: { model: { primary: providerName + '/' + model } } }
+        agents: { defaults: { model: { primary: providerName + '/' + model }, thinkingDefault: 'low' } }
     };
     if (provider === 'poyo') {
         providerConfig.env = { POYO_API_KEY: apiKey };
@@ -669,7 +670,7 @@ async function saveConfig() {
         // Payload: full merged providers + the newly active primary model.
         const payload = {
             models: { mode: 'merge', providers: mergedProviders },
-            agents: { defaults: { model: { primary: providerKey + '/' + model } } }
+            agents: { defaults: { model: { primary: providerKey + '/' + model }, thinkingDefault: 'low' } }
         };
 
         const res = await fetch('/api/config', {

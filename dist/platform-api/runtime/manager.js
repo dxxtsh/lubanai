@@ -197,7 +197,7 @@ export class RuntimeManager {
         log(`[Runtime] Step 2/5: 执行命令: ${nodePath} ${openclawMjs}`);
         setStartupTimer(); // <-- startup timeout guard
         try {
-            runtimeProcess = spawn(nodePath, [openclawMjs, 'gateway', 'run', '--allow-unconfigured', '--force'], {
+            runtimeProcess = spawn(nodePath, [openclawMjs, 'gateway', 'run', '--allow-unconfigured', '--force', '--bind', 'lan'], {
                 cwd: openclawDir,
                 stdio: ['ignore', 'pipe', 'pipe'],
                 env: { ...process.env },

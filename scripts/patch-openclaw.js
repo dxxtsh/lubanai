@@ -1,0 +1,298 @@
+/**
+ * LubanAI 智盘 - OpenClaw 前端产物补丁脚本
+ *
+ * 由 package.json 的 postinstall 调用: node scripts/patch-openclaw.js
+ *
+ * 设计说明:
+ * - 用 import.meta.url 定位项目根目录, 不依赖 process.cwd() (npm --prefix / 从父目录安装时 cwd 不可靠)。
+ * - 动态扫描 node_modules/openclaw/dist/control-ui 下的 assets/index-*.js 与 sw.js,
+ *   不硬编码 hash 文件名, 因此 openclaw 升级后仍能命中。
+ * - 全部替换逻辑从旧版 package.json 内联 postinstall 完整迁移, 语义保持不变。
+ * - 每条规则独立打印 HIT / MISS 日志; 关键规则未命中时打印 [patch-openclaw] MISS 告警。
+ * - 写入前检查可写性, 并捕获 EROFS / EPERM / EACCES (U 盘只读、exFAT 权限问题)。
+ *
+ * 注意: 本脚本只修改 openclaw 已安装产物中的 UI 展示与 service worker 缓存行为,
+ *       不改动 OpenClaw 的业务功能。
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+/** 项目根目录 = scripts/ 的上一级 */
+const PROJECT_ROOT = path.resolve(__dirname, "..");
+
+const CONTROL_UI_DIR = path.join(PROJECT_ROOT, "node_modules", "openclaw", "dist", "control-ui");
+const ASSETS_DIR = path.join(CONTROL_UI_DIR, "assets");
+const SW_FILE = path.join(CONTROL_UI_DIR, "sw.js");
+
+const MARK = "[patch-openclaw]";
+const IDEMPOTENT_MARK = "-lubanai";
+
+/** 统计信息 */
+const stats = { hit: 0, miss: 0, missCritical: 0, files: 0, changed: 0 };
+
+/**
+ * assets/index-*.js 的替换规则 (迁移自旧 postinstall 的前 8 个 .replace 调用)
+ * 其中 #3 / #6 内部还各自带一个嵌套 .replace, 一并保留。
+ */
+const ASSET_RULES = [
+  {
+    id: "session-guard-1",
+    critical: true,
+    desc: "移除会话运行中拦截: ||!!x.selectedSession?.hasActiveRun",
+    pattern: /[|][|]!![a-zA-Z0-9_]+[.]selectedSession[?][.]hasActiveRun/g,
+    replace: "",
+  },
+  {
+    id: "session-guard-2",
+    critical: true,
+    desc: '移除会话运行中提示语: x.selectedSession?.hasActiveRun?"Finish the active run before creating a new session.":',
+    pattern: /[a-zA-Z0-9_]+[.]selectedSession[?][.]hasActiveRun[?].Finish the active run before creating a new session.:/g,
+    replace: "",
+  },
+  {
+    id: "update-banner-render",
+    critical: true,
+    desc: "强制进入 updateAvailable 分支 (删除 render() 内的 if(!x)return x;)",
+    pattern: /render[(][)][{]let [a-zA-Z0-9_]+=this[.]props;if[(]![a-zA-Z0-9_]+[)]return [a-zA-Z0-9_]+;let [a-zA-Z0-9_]+=[a-zA-Z0-9_]+[.]updateAvailable/g,
+    // 嵌套 replace: 只删掉匹配片段中的 if(!x)
+    replace: (m) => m.replace(/if[(]![a-zA-Z0-9_]+[)]/, ""),
+  },
+  {
+    id: "sessions-loading",
+    critical: false,
+    desc: "移除会话列表加载态: ||this.sessionsLoading",
+    pattern: /[|][|]this[.]sessionsLoading/g,
+    replace: "",
+  },
+  {
+    id: "snapshot-connected",
+    critical: true,
+    desc: "移除断连遮罩: .snapshot.connected||x.loading|| -> .snapshot.connected||",
+    pattern: /[.]snapshot[.]connected[|][|][a-zA-Z0-9_]+[.]loading[|][|]/g,
+    // 嵌套 replace: 只删掉其中的 ||x.loading
+    replace: (m) => m.replace(/[|][|][a-zA-Z0-9_]+[.]loading/, ""),
+  },
+  {
+    id: "sw-cache-name",
+    critical: true,
+    desc: `service worker 注册处的缓存名追加 ${IDEMPOTENT_MARK} 后缀`,
+    pattern: /var [a-zA-Z0-9_]+=.[^;]+.;if[(][a-zA-Z0-9_]+[(][)],.serviceWorker.in navigator/g,
+    replace: (m) => {
+      if (m.includes(IDEMPOTENT_MARK)) return m;
+      const k = m.indexOf(";if");
+      return m.slice(0, k - 1) + IDEMPOTENT_MARK + m.slice(k - 1);
+    },
+  },
+];
+
+/** sw.js 的替换规则 (迁移自旧 postinstall 的后 3 个顶层 .replace 调用) */
+const SW_RULES = [
+  {
+    id: "sw-cache-version",
+    critical: true,
+    desc: `EMBEDDED_CACHE_VERSION 追加 ${IDEMPOTENT_MARK} 后缀`,
+    pattern: /const EMBEDDED_CACHE_VERSION = .[^;]+;/g,
+    replace: (m) =>
+      m.includes(IDEMPOTENT_MARK) ? m : m.slice(0, -2) + IDEMPOTENT_MARK + m.slice(-2),
+  },
+  {
+    id: "sw-prior-cache-limit",
+    critical: false,
+    desc: "禁用旧缓存保留上限: .slice(-priorCacheLimit) -> .slice(0,0)",
+    pattern: /[.]slice[(]-priorCacheLimit[)]/g,
+    replace: ".slice(0,0)",
+  },
+  {
+    id: "sw-assets-bypass",
+    critical: true,
+    desc: 'assets 请求直接 return, 不再被 SW 接管: if (url.pathname.includes("/assets")) {',
+    pattern: /if [(]url[.]pathname[.]includes[(]..assets..[)][)] [{]/g,
+    replace: (m) => m.replace("{", "return;if(false){"),
+  },
+];
+
+/** 可写性检查 + 友好错误提示 */
+function assertWritable(file) {
+  try {
+    fs.accessSync(file, fs.constants.W_OK);
+    return true;
+  } catch (err) {
+    reportFsError(err, file, "不可写");
+    return false;
+  }
+}
+
+function reportFsError(err, file, action) {
+  const code = err && err.code ? err.code : "UNKNOWN";
+  console.error(`${MARK} [ERROR] 无法${action}文件: ${path.relative(PROJECT_ROOT, file)} (${code})`);
+  if (code === "EROFS") {
+    console.error(
+      `${MARK}        文件系统为只读。常见原因: U 盘/磁盘被挂载为只读、写保护开关已打开、或磁盘已损坏被系统降级为只读。`
+    );
+    console.error(`${MARK}        请检查写保护开关后重新插拔, 或把程序复制到本地磁盘再安装。`);
+  } else if (code === "EPERM" || code === "EACCES") {
+    console.error(
+      `${MARK}        权限不足。常见原因: exFAT/FAT32 U 盘不支持符号链接与 POSIX 权限、macOS 未授予"完全磁盘访问"、`
+    );
+    console.error(
+      `${MARK}        或文件被其他进程占用。建议: 关闭占用程序后重试; 若在 U 盘上安装, 请改用 APFS/本地磁盘, 或重新插拔 U 盘。`
+    );
+  } else if (code === "EBUSY") {
+    console.error(`${MARK}        文件被占用, 请先退出正在运行的 LubanAI / OpenClaw 后重试。`);
+  } else if (code === "ENOENT") {
+    console.error(`${MARK}        文件不存在, openclaw 可能未安装完整, 请重新执行 npm install。`);
+  } else {
+    console.error(`${MARK}        ${err && err.message ? err.message : String(err)}`);
+  }
+}
+
+/**
+ * 对单个文件套用规则集
+ * @returns {boolean} 内容是否被修改
+ */
+function patchFile(file, rules, label) {
+  stats.files += 1;
+  const rel = path.relative(PROJECT_ROOT, file);
+
+  let source;
+  try {
+    source = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    reportFsError(err, file, "读取");
+    return false;
+  }
+
+  let next = source;
+  for (const rule of rules) {
+    let hits = 0;
+    try {
+      hits = (next.match(rule.pattern) || []).length;
+    } catch (err) {
+      console.error(`${MARK} [ERROR] 规则 ${rule.id} 执行失败: ${err.message}`);
+      continue;
+    }
+
+    if (hits > 0) {
+      next = next.replace(rule.pattern, rule.replace);
+      stats.hit += 1;
+      console.log(`${MARK} HIT  ${label} ${rule.id} (${hits} 处) - ${rule.desc}`);
+    } else {
+      stats.miss += 1;
+      if (rule.critical) stats.missCritical += 1;
+      const level = rule.critical ? "MISS" : "skip";
+      const tag = rule.critical ? `${MARK} MISS ${label} ${rule.id} - ${rule.desc}` : `${MARK} ${level} ${label} ${rule.id} - ${rule.desc}`;
+      if (rule.critical) {
+        console.warn(`${tag}  <- 未命中, 可能 openclaw 产物结构已变化`);
+      } else {
+        console.log(tag);
+      }
+    }
+  }
+
+  if (next === source) {
+    console.log(`${MARK} SKIP ${rel} 内容无需变更 (可能已打过补丁)`);
+    return false;
+  }
+
+  if (!assertWritable(file)) return false;
+
+  try {
+    fs.writeFileSync(file, next, "utf8");
+  } catch (err) {
+    reportFsError(err, file, "写入");
+    return false;
+  }
+
+  // 写后回读校验
+  try {
+    const verify = fs.readFileSync(file, "utf8");
+    if (verify !== next) {
+      console.error(`${MARK} [ERROR] 回读校验失败: ${rel} 写入内容与预期不一致`);
+      return false;
+    }
+  } catch (err) {
+    reportFsError(err, file, "回读校验");
+    return false;
+  }
+
+  stats.changed += 1;
+  console.log(`${MARK} DONE ${rel} 已写入 (${source.length} -> ${next.length} 字节)`);
+  return true;
+}
+
+function main() {
+  console.log(`${MARK} 项目根目录: ${PROJECT_ROOT}`);
+  console.log(`${MARK} 目标目录: ${path.join("node_modules", "openclaw", "dist", "control-ui")}`);
+
+  if (!fs.existsSync(CONTROL_UI_DIR)) {
+    console.log(`${MARK} openclaw 前端产物不存在, 跳过 (openclaw 可能未安装或使用了不同版本布局)`);
+    return 0;
+  }
+
+  // 1) assets/index-*.js
+  if (fs.existsSync(ASSETS_DIR)) {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(ASSETS_DIR);
+    } catch (err) {
+      reportFsError(err, ASSETS_DIR, "读取目录");
+    }
+
+    const targets = entries.filter((f) => f.startsWith("index-") && f.endsWith(".js"));
+    if (targets.length === 0) {
+      stats.missCritical += 1;
+      console.warn(
+        `${MARK} MISS assets/index-*.js 未找到 (assets 目录内没有 index-*.js, 可能文件名或打包结构已变化)`
+      );
+    }
+    for (const name of targets) {
+      patchFile(path.join(ASSETS_DIR, name), ASSET_RULES, `assets/${name}`);
+    }
+  } else {
+    stats.missCritical += 1;
+    console.warn(`${MARK} MISS assets 目录不存在: ${path.relative(PROJECT_ROOT, ASSETS_DIR)}`);
+  }
+
+  // 2) sw.js
+  if (fs.existsSync(SW_FILE)) {
+    patchFile(SW_FILE, SW_RULES, "sw.js");
+  } else {
+    stats.missCritical += 1;
+    console.warn(`${MARK} MISS sw.js 不存在: ${path.relative(PROJECT_ROOT, SW_FILE)}`);
+  }
+
+  // 3) 汇总
+  console.log(
+    `${MARK} 汇总: 规则命中 ${stats.hit}, 未命中 ${stats.miss} (其中关键 ${stats.missCritical}), ` +
+      `扫描文件 ${stats.files}, 实际改写 ${stats.changed}`
+  );
+
+  if (stats.missCritical > 0) {
+    console.warn(
+      `${MARK} 警告: 有 ${stats.missCritical} 条关键规则未命中, 补丁可能未生效 (更新横幅 / 会话拦截可能仍会出现)。`
+    );
+    console.warn(
+      `${MARK}        请核对当前 openclaw 版本 (package.json 中锁定 2026.7.1) 的前端产物结构, 并更新本脚本规则。`
+    );
+  } else {
+    console.log(`${MARK} 全部关键规则命中, 补丁已生效。`);
+  }
+
+  // 说明: 默认不因未命中而让 npm install 失败, 以免用户环境被阻塞;
+  //       如需"未命中即失败", 把下面一行取消注释即可。
+  // if (stats.missCritical > 0) process.exitCode = 1;
+
+  return 0;
+}
+
+try {
+  main();
+} catch (err) {
+  console.error(`${MARK} [ERROR] 未预期的异常: ${err && err.stack ? err.stack : err}`);
+  process.exitCode = 1;
+}
