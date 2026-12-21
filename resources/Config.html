@@ -127,15 +127,6 @@ body {
 .toast.show { opacity: 1; transform: translateY(0); }
 .toast.error { background: #f87171; color: #070b14; box-shadow: 0 10px 25px rgba(248,113,113,0.3); }
 
-/* Skills Frame */
-.skills-section { margin-top: 28px; }
-.skill-list { display: flex; flex-direction: column; gap: 10px; }
-.skill-item { background: rgba(30, 41, 59, 0.3); border: 1px solid rgba(255,255,255,0.05); border-radius: 12px; padding: 16px; display: flex; align-items: center; justify-content: space-between; transition: border-color 0.2s, background 0.2s; }
-.skill-item.clickable { cursor: pointer; }
-.skill-item.clickable:hover { border-color: rgba(56,189,248,0.4); background: rgba(30, 41, 59, 0.5); }
-.skill-item .info h4 { color: #f8fafc; font-size: 0.95em; font-weight: 600; }
-.skill-item .info p { color: #64748b; font-size: 0.8em; margin-top: 2px; }
-.skill-item .status { font-size: 1.1em; }
 </style>
 </head>
 <body>
@@ -310,40 +301,9 @@ body {
             <button class="btn btn-secondary" onclick="document.getElementById('importFileInput').click()" style="padding:6px 12px; font-size:0.78em;">📥 导入配置</button>
             <button class="btn btn-secondary" onclick="exportConfig()" style="padding:6px 12px; font-size:0.78em;">📤 导出配置</button>
             <button class="btn btn-secondary" onclick="exportSkills()" style="padding:6px 12px; font-size:0.78em;">📤 导出 Skills</button>
-            <button class="btn btn-secondary" onclick="document.getElementById('importSkillsInput').click()" style="padding:6px 12px; font-size:0.78em;">📥 导入 Skills</button>
             <input type="file" id="importFileInput" accept=".json" style="display:none" onchange="handleImportFile(event)">
-            <input type="file" id="importSkillsInput" accept=".json" style="display:none" onchange="handleImportSkills(event)">
         </div>
         <div id="importResult" style="text-align:center; color:#94a3b8; font-size:0.78em; margin-top:6px;"></div>
-    </div>
-
-    <!-- Skills info -->
-    <div class="section active skills-section" style="display:block; margin-top: 24px;">
-        <h2>📦 便携数据目录</h2>
-        <p class="desc">所有技能和数据存储于当前目录，可随时插拔携带</p>
-        <div class="skill-list" id="skillList">
-            <div class="skill-item clickable" onclick="openPortableDir('skills')" title="点击打开 skills/ 目录">
-                <div class="info">
-                    <h4>skills/ — 技能拓展目录</h4>
-                    <p>放入 .md 技能规则文件，智能体会自动热加载（点击打开目录）</p>
-                </div>
-                <span class="status">📁</span>
-            </div>
-            <div class="skill-item clickable" onclick="openPortableDir('docs')" title="点击打开 docs/ 目录">
-                <div class="info">
-                    <h4>docs/ — 使用文档目录</h4>
-                    <p>随身携带的所有玩法指引、部署配置文档（点击打开目录）</p>
-                </div>
-                <span class="status">📁</span>
-            </div>
-            <div class="skill-item">
-                <div class="info">
-                    <h4>data/ — 记忆与配置文件</h4>
-                    <p>存储智能体的本地记忆、授权 Token 及会话历史</p>
-                </div>
-                <span class="status">🔒</span>
-            </div>
-        </div>
     </div>
 </div>
 
@@ -709,19 +669,6 @@ loadConfig();
 const stepParam = parseInt(new URLSearchParams(window.location.search).get('step') || '', 10);
 if (stepParam === 1 || stepParam === 2) goStep(stepParam);
 
-async function openPortableDir(dir) {
-    try {
-        const res = await fetch('/api/open-dir', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ dir })
-        });
-        if (!res.ok) showToast('❌ 打开目录失败', true);
-    } catch (e) {
-        showToast('❌ 打开目录失败: ' + e.message, true);
-    }
-}
-
 // ── Config Import / Export ──
 async function handleImportFile(event) {
   const file = event.target.files[0];
@@ -775,26 +722,6 @@ async function exportSkills() {
   } catch(e) {
     showToast('❌ 导出失败: ' + e.message, true);
   }
-}
-async function handleImportSkills(event) {
-  const file = event.target.files[0];
-  if (!file) return;
-  try {
-    const text = await file.text();
-    const json = JSON.parse(text);
-    const res = await fetch('/api/config/import/skills', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json)
-    });
-    const data = await res.json();
-    if (data.ok) {
-      showToast(`✅ 已导入 ${data.count} 个 skill 文件`);
-    } else {
-      showToast('❌ 导入失败: ' + (data.error || '未知错误'), true);
-    }
-  } catch(e) {
-    showToast('❌ 文件解析失败: ' + e.message, true);
-  }
-  event.target.value = '';
 }
 </script>
 </body>

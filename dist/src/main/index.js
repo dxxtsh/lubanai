@@ -1896,12 +1896,23 @@ async function checkForUpdates() {
         fs.rmSync(backupDir, { recursive: true, force: true });
     }
 }
+function returnToMainDashboard() {
+    showMainWindow();
+    if (!mainWindow || !gatewayReady)
+        return;
+    const currentUrl = mainWindow.webContents.getURL();
+    if (!currentUrl.startsWith(`http://127.0.0.1:${gatewayPort}`)) {
+        loadAppPage();
+    }
+}
 // ── Menu ──
 function createMenu() {
     const template = [
         {
             label: APP_NAME,
             submenu: [
+                { label: '返回主界面', click: () => returnToMainDashboard() },
+                { type: 'separator' },
                 { label: '模型配置', accelerator: 'CmdOrCtrl+,', click: () => loadConfigPage() },
                 { label: '通信渠道配置', accelerator: 'CmdOrCtrl+Shift+C', click: () => loadChannelsPage() },
                 { type: 'separator' },
