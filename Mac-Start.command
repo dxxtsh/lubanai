@@ -8,7 +8,7 @@ echo "========================================"
 
 if [ ! -f "$ROOT/runtime/bin/node" ] || [ ! -d "$ROOT/node_modules" ]; then
     echo "[提示] 检测到环境尚未初始化，正在自动执行 setup.sh..."
-    bash "$ROOT/setup.sh"
+    LUBANAI_FROM_START=1 bash "$ROOT/setup.sh"
 fi
 
 export PATH="$ROOT/runtime/bin:$ROOT/node_modules/.bin:$PATH"

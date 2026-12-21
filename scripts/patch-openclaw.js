@@ -172,7 +172,7 @@ const CHAT_BACKEND_RULES = [
   },
 ];
 
-/** assets/chat-page-*.js 的提供商显示名补丁规则 */
+/** assets/chat-page-*.js 的提供商显示名与草稿预览补丁规则 */
 const CHAT_PAGE_RULES = [
   {
     id: "custom-provider-display-name",
@@ -183,6 +183,17 @@ const CHAT_PAGE_RULES = [
       m.includes("custom:`钉哥联盟 API`")
         ? m
         : m.replace("anthropic:`Anthropic`,", "custom:`钉哥联盟 API`,anthropic:`Anthropic`,"),
+  },
+  {
+    id: "draft-preview-missing-session",
+    critical: true,
+    desc: "修复 fw() 在新会话尚未落盘时无法预览 REASONING 滑块拖动值的问题",
+    pattern:
+      /return(?:\/\*lubanai-draft-preview\*\/\(\(_s,_p\)=>\(\{\.\.\.([a-zA-Z0-9_]+),sessions:_s\.some\(x=>x\.key===([a-zA-Z0-9_]+)\.sessionKey\)\?_s\.map\(x=>x\.key===\2\.sessionKey\?Object\.assign\(\{\},x,_p\):x\):\[\{key:\2\.sessionKey,\.\.\._p\},\.\.\._s\]\}\)\)\(\1\.sessions,(\{model:[^}]+\})\)|\{\.\.\.([a-zA-Z0-9_]+),sessions:\4\.sessions\.map\(([a-zA-Z0-9_]+)=>\5\.key===([a-zA-Z0-9_]+)\.sessionKey\?Object\.assign\(\{\},\5,(\{model:[a-zA-Z0-9_]+\.model,modelProvider:[a-zA-Z0-9_]+\.provider,thinkingLevel:[a-zA-Z0-9_]+\.thinkingValue\|\|void 0,fastMode:[a-zA-Z0-9_]+,effectiveFastMode:[a-zA-Z0-9_]+\})\):\5\)\})/g,
+    replace: (m, _n1, _e1, _p1, n2, _s2, e2, p2) =>
+      m.includes("/*lubanai-draft-preview*/")
+        ? m
+        : `return/*lubanai-draft-preview*/((_s,_p)=>({...${n2},sessions:_s.some(x=>x.key===${e2}.sessionKey)?_s.map(x=>x.key===${e2}.sessionKey?Object.assign({},x,_p):x):[{key:${e2}.sessionKey,..._p},..._s]}))(${n2}.sessions,${p2})`,
   },
 ];
 
