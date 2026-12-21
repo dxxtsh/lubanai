@@ -1890,6 +1890,10 @@ async function checkForUpdates() {
             message: '更新完成，点击确定重启生效',
             buttons: ['确定'],
         });
+        try {
+            stopGateway();
+        }
+        catch { }
         app.relaunch();
         app.exit(0);
     }
