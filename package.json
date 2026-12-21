@@ -1,6 +1,6 @@
 {
   "name": "lubanai-disk",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "type": "module",
   "description": "钉哥联盟 AI 智盘 - AI Agent Distribution based on OpenClaw Runtime",
   "engines": {
