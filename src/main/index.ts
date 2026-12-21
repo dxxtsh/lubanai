@@ -339,13 +339,31 @@ function getToken(): string {
 // ── Port Detection ──
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const server = net.createServer();
-    server.once('error', () => resolve(false));
-    server.once('listening', () => {
-      server.close();
-      resolve(true);
+    let settled = false;
+    const done = (available: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(available);
+    };
+
+    // First probe if anything is already accepting connections (covers 0.0.0.0 / lan binds)
+    const probe = net.connect({ port, host: '127.0.0.1' });
+    probe.setTimeout(300);
+    probe.once('connect', () => {
+      probe.destroy();
+      done(false);
     });
-    server.listen(port, '127.0.0.1');
+    const tryBind = () => {
+      probe.destroy();
+      const server = net.createServer();
+      server.once('error', () => done(false));
+      server.once('listening', () => {
+        server.close(() => done(true));
+      });
+      server.listen(port, '0.0.0.0');
+    };
+    probe.once('timeout', tryBind);
+    probe.once('error', tryBind);
   });
 }
 
@@ -768,27 +786,40 @@ function stopGateway(): void {
 function stopGatewayAndWait(timeoutMs = 6000): Promise<void> {
   return new Promise((resolve) => {
     const proc = gatewayProcess;
-    if (!proc) {
-      gatewayReady = false;
+    const deadline = Date.now() + timeoutMs;
+    gatewayReady = false;
+
+    const waitForPortFree = async () => {
+      while (Date.now() < deadline) {
+        if (await isPortAvailable(gatewayPort)) {
+          resolve();
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
       resolve();
+    };
+
+    if (!proc) {
+      void waitForPortFree();
       return;
     }
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
+
+    let exited = false;
+    const onExit = () => {
+      if (exited) return;
+      exited = true;
       clearTimeout(timer);
-      gatewayReady = false;
-      resolve();
+      void waitForPortFree();
     };
     const timer = setTimeout(() => {
       if (gatewayProcess === proc) {
         try { proc.kill('SIGKILL'); } catch {}
         gatewayProcess = null;
       }
-      finish();
-    }, timeoutMs);
-    proc.once('exit', finish);
+      onExit();
+    }, Math.max(1000, timeoutMs - 1000));
+    proc.once('exit', onExit);
     stopGateway();
   });
 }
@@ -868,10 +899,45 @@ function createWindow(): void {
     return { action: 'deny' };
   });
 
+  let gatewayLoadRetryCount = 0;
+  const MAX_GATEWAY_LOAD_RETRIES = 10;
+  let renderCrashRecoveryCount = 0;
+  const MAX_RENDER_RECOVERY = 3;
+
+  mainWindow.webContents.on('did-fail-load', (_event: any, errorCode: number, errorDescription: string, validatedURL: string, isMainFrame: boolean) => {
+    if (!isMainFrame || errorCode === -3) return;
+    if (validatedURL.startsWith(`http://127.0.0.1:${gatewayPort}`) && gatewayLoadRetryCount < MAX_GATEWAY_LOAD_RETRIES) {
+      gatewayLoadRetryCount += 1;
+      console.warn(`[${APP_NAME}] Gateway page load failed (${errorCode}: ${errorDescription}), retrying (${gatewayLoadRetryCount}/${MAX_GATEWAY_LOAD_RETRIES})...`);
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed() && gatewayReady) {
+          mainWindow.loadURL(`http://127.0.0.1:${gatewayPort}/#token=${getToken()}`);
+        }
+      }, 800);
+    }
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_event: any, details: { reason: string; exitCode: number }) => {
+    console.error(`[${APP_NAME}] Renderer process gone: ${details.reason} (exitCode=${details.exitCode})`);
+    if (details.reason === 'clean-exit') return;
+    if (renderCrashRecoveryCount < MAX_RENDER_RECOVERY) {
+      renderCrashRecoveryCount += 1;
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          loadAppPage();
+        }
+      }, 500);
+    } else {
+      dialog.showErrorBox(`${APP_NAME} - 页面异常`, `渲染进程意外退出（${details.reason}），请尝试刷新页面或重启应用。`);
+    }
+  });
+
   mainWindow.webContents.on('did-finish-load', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const currentUrl = mainWindow.webContents.getURL();
     if (!currentUrl.startsWith(`http://127.0.0.1:${gatewayPort}`)) return;
+    gatewayLoadRetryCount = 0;
+    renderCrashRecoveryCount = 0;
     mainWindow.webContents.insertCSS(`
       .chat-sidebar > div {
         flex: 1;

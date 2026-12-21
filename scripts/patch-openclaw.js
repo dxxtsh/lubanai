@@ -172,6 +172,20 @@ const CHAT_BACKEND_RULES = [
   },
 ];
 
+/** assets/chat-page-*.js 的提供商显示名补丁规则 */
+const CHAT_PAGE_RULES = [
+  {
+    id: "custom-provider-display-name",
+    critical: true,
+    desc: "将模型选择器中的 provider 'custom' 显示名称映射为 '钉哥联盟 API'",
+    pattern: /var ([a-zA-Z0-9_]+)=\{(?:custom:`钉哥联盟 API`,)?anthropic:`Anthropic`,/g,
+    replace: (m) =>
+      m.includes("custom:`钉哥联盟 API`")
+        ? m
+        : m.replace("anthropic:`Anthropic`,", "custom:`钉哥联盟 API`,anthropic:`Anthropic`,"),
+  },
+];
+
 /** 可写性检查 + 友好错误提示 */
 function assertWritable(file) {
   try {
@@ -330,6 +344,17 @@ function main() {
     }
     for (const name of zhCnTargets) {
       patchFile(path.join(ASSETS_DIR, name), ZH_CN_RULES, `assets/${name}`);
+    }
+
+    const chatPageTargets = entries.filter((f) => f.startsWith("chat-page-") && f.endsWith(".js"));
+    if (chatPageTargets.length === 0) {
+      stats.missCritical += 1;
+      console.warn(
+        `${MARK} MISS assets/chat-page-*.js 未找到 (assets 目录内没有 chat-page-*.js, 可能文件名或打包结构已变化)`
+      );
+    }
+    for (const name of chatPageTargets) {
+      patchFile(path.join(ASSETS_DIR, name), CHAT_PAGE_RULES, `assets/${name}`);
     }
   } else {
     stats.missCritical += 1;
