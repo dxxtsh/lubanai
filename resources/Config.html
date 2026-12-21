@@ -122,30 +122,17 @@ body {
 .btn-row { display: flex; gap: 12px; margin-top: 24px; justify-content: flex-end; }
 
 /* Result screen */
-.result { text-align: center; padding: 30px 10px; }
-.result .icon { font-size: 3.5em; margin-bottom: 12px; filter: drop-shadow(0 0 15px rgba(56,189,248,0.3)); }
-.result h2 { color: #34d399; margin-bottom: 8px; font-weight: 700; }
-.result p { color: #94a3b8; font-size: 0.92em; line-height: 1.6; }
-.result .url { color: #38bdf8; font-size: 1.15em; font-weight: 700; margin: 16px 0; font-family: monospace; letter-spacing: 0.05em; }
-
 /* Toast */
 .toast { position: fixed; top: 24px; right: 24px; background: #34d399; color: #070b14; padding: 14px 24px; border-radius: 10px; font-size: 0.92em; font-weight: 700; opacity: 0; transform: translateY(-10px); transition: all 0.3s ease; z-index: 999; box-shadow: 0 10px 25px rgba(52,211,153,0.3); }
 .toast.show { opacity: 1; transform: translateY(0); }
 .toast.error { background: #f87171; color: #070b14; box-shadow: 0 10px 25px rgba(248,113,113,0.3); }
 
-/* Channels Selection */
-.channel-card { transition: all 0.2s; }
-.channel-card.selected { border-color: #38bdf8; background: rgba(56,189,248,0.04); }
-.channel-form { padding-top: 12px; margin-top: 10px; border-top: 1px solid rgba(255,255,255,0.06); max-height: 0; overflow: hidden; transition: max-height 0.3s ease, padding 0.3s ease; padding-top: 0; }
-.channel-form.open { max-height: 300px; padding-top: 12px; }
-.channel-form .form-group { margin-bottom: 12px; }
-.channel-form label { font-size: 0.85em; color: #94a3b8; margin-bottom: 4px; }
-.channel-form input { font-size: 0.9em; padding: 10px 14px; min-height: 38px; }
-
 /* Skills Frame */
 .skills-section { margin-top: 28px; }
 .skill-list { display: flex; flex-direction: column; gap: 10px; }
-.skill-item { background: rgba(30, 41, 59, 0.3); border: 1px solid rgba(255,255,255,0.05); border-radius: 12px; padding: 16px; display: flex; align-items: center; justify-content: space-between; }
+.skill-item { background: rgba(30, 41, 59, 0.3); border: 1px solid rgba(255,255,255,0.05); border-radius: 12px; padding: 16px; display: flex; align-items: center; justify-content: space-between; transition: border-color 0.2s, background 0.2s; }
+.skill-item.clickable { cursor: pointer; }
+.skill-item.clickable:hover { border-color: rgba(56,189,248,0.4); background: rgba(30, 41, 59, 0.5); }
 .skill-item .info h4 { color: #f8fafc; font-size: 0.95em; font-weight: 600; }
 .skill-item .info p { color: #64748b; font-size: 0.8em; margin-top: 2px; }
 .skill-item .status { font-size: 1.1em; }
@@ -186,7 +173,6 @@ body {
     <div class="steps">
         <div class="step active" data-step="1"><span class="num">1</span>选模型</div>
         <div class="step" data-step="2"><span class="num">2</span>填 Key</div>
-        <div class="step" data-step="3"><span class="num">3</span>启动</div>
     </div>
 
     <!-- Step 1: Select Model -->
@@ -317,122 +303,18 @@ body {
 
         <div class="btn-row">
             <button class="btn btn-secondary" onclick="goStep(1)">← 返回上一步</button>
-            <button class="btn btn-primary" id="saveBtn" onclick="saveConfig()">保存并继续 🚀</button>
+            <button class="btn btn-primary" id="saveBtn" onclick="saveConfig()">保存并启动 🚀</button>
         </div>
-    </div>
 
-    <!-- Step 3: Done -->
-    <div class="section" id="step3">
-        <div class="result">
-            <div class="icon">✨</div>
-            <h2>钉哥联盟 AI 智盘 配置完成！</h2>
-            <p>主模型与 API 密钥已就绪，您可以选择性开启以下外部通讯渠道：</p>
-            <div class="url" id="gatewayUrl">http://127.0.0.1:18789</div>
-
-            <div id="poyoMcpBox" style="display:none; margin-top: 24px; text-align: left;">
-                <h3 style="color: #38bdf8; font-size: 0.95em; margin-bottom: 12px;">🔌 PoYo MCP 挂载命令（可选：终端一键挂载）</h3>
-                <p style="color: #64748b; font-size: 0.8em; margin-bottom: 10px;">mcp.servers.poyo 节点已随配置写入 openclaw.json，也可用以下命令手动挂载 MCP SSE 服务：</p>
-                <div style="display:flex; gap:8px; align-items:center; background:rgba(15,23,42,0.8); border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:12px 14px;">
-                    <code id="poyoMcpCmd" style="flex:1; font-family:ui-monospace, Consolas, monospace; font-size:0.8em; color:#a5b4fc; word-break:break-all; line-height:1.6;"></code>
-                    <button class="btn btn-secondary" onclick="copyPoyoCmd()" style="padding:8px 16px; font-size:0.82em; white-space:nowrap;">📋 复制命令</button>
-                </div>
-            </div>
-
-            <div style="margin-top: 24px; text-align: left;">
-                <h3 style="color: #38bdf8; font-size: 0.95em; margin-bottom: 12px;">📱 启用智能体通信渠道（选填）</h3>
-                <p style="color: #94a3b8; font-size: 0.82em; margin-bottom: 12px;">点击展开并配置通讯渠道，若不填则默认只开启本地官方 Web 聊天室：</p>
-                <div class="model-grid">
-                    <div class="model-card channel-card" onclick="toggleChannel(this, 'telegram')">
-                        <h4>✈️ Telegram</h4>
-                        <p>接入国际通用 Telegram 机器人</p>
-                        <div class="channel-form" id="form-telegram" onclick="event.stopPropagation()">
-                            <div class="form-group">
-                                <label>Bot Token</label>
-                                <input type="text" id="ch-telegram-token" placeholder="123456:ABC-DEF...">
-                                <p class="hint"><a href="https://t.me/BotFather" target="_blank">→ 从 BotFather 获取</a></p>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="model-card channel-card" onclick="toggleChannel(this, 'qqbot')">
-                        <h4>🐧 QQ 机器人</h4>
-                        <p>接入腾讯官方 QQ 群/私聊机器人</p>
-                        <div class="channel-form" id="form-qqbot" onclick="event.stopPropagation()">
-                            <div class="form-group">
-                                <label>App ID</label>
-                                <input type="text" id="ch-qqbot-appid" placeholder="应用 ID">
-                            </div>
-                            <div class="form-group">
-                                <label>Client Secret</label>
-                                <input type="text" id="ch-qqbot-secret" placeholder="应用密钥">
-                                <p class="hint"><a href="https://q.qq.com" target="_blank">→ 前往 QQ 开放平台</a></p>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="model-card channel-card" onclick="toggleChannel(this, 'feishu')">
-                        <h4>📘 飞书 / Lark</h4>
-                        <p>接入企业飞书群聊与单聊应用</p>
-                        <div class="channel-form" id="form-feishu" onclick="event.stopPropagation()">
-                            <div class="form-group">
-                                <label>App ID</label>
-                                <input type="text" id="ch-feishu-appid" placeholder="cli_xxx...">
-                            </div>
-                            <div class="form-group">
-                                <label>App Secret</label>
-                                <input type="text" id="ch-feishu-secret" placeholder="应用密钥">
-                                <p class="hint"><a href="https://open.feishu.cn/app" target="_blank">→ 飞书开放平台控制台</a></p>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="model-card channel-card" onclick="toggleChannel(this, 'wecom')">
-                        <h4>🏢 企业微信</h4>
-                        <p>接入企微群聊应用助手</p>
-                        <div class="channel-form" id="form-wecom" onclick="event.stopPropagation()">
-                            <div class="form-group">
-                                <label>Bot ID</label>
-                                <input type="text" id="ch-wecom-botid" placeholder="aib...">
-                            </div>
-                            <div class="form-group">
-                                <label>Secret</label>
-                                <input type="text" id="ch-wecom-secret" placeholder="密钥">
-                                <p class="hint"><a href="https://work.weixin.qq.com" target="_blank">→ 企业微信服务商后台</a></p>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="model-card channel-card" onclick="toggleChannel(this, 'wechat')">
-                        <h4>💬 个人微信 <span class="tag cn">官方</span></h4>
-                        <p>通过 OpenClaw 官方插件接入个人微信</p>
-                        <div class="channel-form" id="form-wechat" onclick="event.stopPropagation()">
-                            <div id="wechatQrArea" style="text-align:center; padding: 12px 0;">
-                                <div id="wechatStatus" style="color:#94a3b8; font-size:0.82em; margin-top:10px;"></div>
-                                <div style="margin-top:10px; display:flex; gap:8px; justify-content:center;">
-                                    <button class="btn btn-secondary" id="wechatLoginBtn" onclick="wechatLogin()" style="padding:8px 16px; font-size:0.85em;">📱 连接微信</button>
-                                </div>
-                                <div id="wechatPluginStatus" style="color:#64748b; font-size:0.78em; margin-top:8px;"></div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div style="margin-top: 32px; text-align: center;">
-                <button class="btn btn-primary" onclick="launchOpenClaw()" style="font-size: 1.1em; padding: 14px 48px;">🚀 进入钉哥联盟 AI 智盘</button>
-                <p style="color: #64748b; font-size: 0.8em; margin-top: 10px;">点击后程序会自动加载完成并登录官方对话页面，且自动同步通信渠道</p>
-            </div>
-
-            <div class="io-bar" style="display:flex; gap:8px; justify-content:center; margin-top:16px; padding:12px; background:rgba(30,41,59,0.3); border-radius:10px; flex-wrap:wrap;">
-                <button class="btn btn-secondary" onclick="document.getElementById('importFileInput').click()" style="padding:6px 12px; font-size:0.78em;">📥 导入配置</button>
-                <button class="btn btn-secondary" onclick="exportConfig()" style="padding:6px 12px; font-size:0.78em;">📤 导出配置</button>
-                <button class="btn btn-secondary" onclick="exportSkills()" style="padding:6px 12px; font-size:0.78em;">📤 导出 Skills</button>
-                <button class="btn btn-secondary" onclick="document.getElementById('importSkillsInput').click()" style="padding:6px 12px; font-size:0.78em;">📥 导入 Skills</button>
-                <input type="file" id="importFileInput" accept=".json" style="display:none" onchange="handleImportFile(event)">
-                <input type="file" id="importSkillsInput" accept=".json" style="display:none" onchange="handleImportSkills(event)">
-            </div>
-            <div id="importResult" style="text-align:center; color:#94a3b8; font-size:0.78em; margin-top:6px;"></div>
-
-            <div class="btn-row" style="justify-content: center; margin-top: 12px;">
-                <button class="btn btn-secondary" onclick="goStep(1)">返回修改 AI 模型</button>
-            </div>
+        <div class="io-bar" style="display:flex; gap:8px; justify-content:center; margin-top:20px; padding:12px; background:rgba(30,41,59,0.3); border-radius:10px; flex-wrap:wrap;">
+            <button class="btn btn-secondary" onclick="document.getElementById('importFileInput').click()" style="padding:6px 12px; font-size:0.78em;">📥 导入配置</button>
+            <button class="btn btn-secondary" onclick="exportConfig()" style="padding:6px 12px; font-size:0.78em;">📤 导出配置</button>
+            <button class="btn btn-secondary" onclick="exportSkills()" style="padding:6px 12px; font-size:0.78em;">📤 导出 Skills</button>
+            <button class="btn btn-secondary" onclick="document.getElementById('importSkillsInput').click()" style="padding:6px 12px; font-size:0.78em;">📥 导入 Skills</button>
+            <input type="file" id="importFileInput" accept=".json" style="display:none" onchange="handleImportFile(event)">
+            <input type="file" id="importSkillsInput" accept=".json" style="display:none" onchange="handleImportSkills(event)">
         </div>
+        <div id="importResult" style="text-align:center; color:#94a3b8; font-size:0.78em; margin-top:6px;"></div>
     </div>
 
     <!-- Skills info -->
@@ -440,17 +322,17 @@ body {
         <h2>📦 便携数据目录</h2>
         <p class="desc">所有技能和数据存储于当前目录，可随时插拔携带</p>
         <div class="skill-list" id="skillList">
-            <div class="skill-item">
+            <div class="skill-item clickable" onclick="openPortableDir('skills')" title="点击打开 skills/ 目录">
                 <div class="info">
                     <h4>skills/ — 技能拓展目录</h4>
-                    <p>放入 .md 技能规则文件，智能体会自动热加载</p>
+                    <p>放入 .md 技能规则文件，智能体会自动热加载（点击打开目录）</p>
                 </div>
                 <span class="status">📁</span>
             </div>
-            <div class="skill-item">
+            <div class="skill-item clickable" onclick="openPortableDir('docs')" title="点击打开 docs/ 目录">
                 <div class="info">
                     <h4>docs/ — 使用文档目录</h4>
-                    <p>随身携带的所有玩法指引、部署配置文档</p>
+                    <p>随身携带的所有玩法指引、部署配置文档（点击打开目录）</p>
                 </div>
                 <span class="status">📁</span>
             </div>
@@ -614,9 +496,16 @@ function buildOpenClawConfig(provider, base, model, apiKey) {
 }
 
 async function saveConfig() {
+    const saveBtn = document.getElementById('saveBtn');
+    const origText = saveBtn ? saveBtn.textContent : '';
+    const resetSaveBtn = () => {
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = origText; }
+    };
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中...'; }
+
     let apiKey = document.getElementById('apiKey').value.trim();
     if (selectedProvider === 'ollama' && !apiKey) apiKey = 'ollama'; // local, default key
-    if (!apiKey) { showToast('请填写 API Key', true); return; }
+    if (!apiKey) { resetSaveBtn(); showToast('请填写 API Key', true); return; }
 
     let base = selectedBase;
     let model = selectedModel;
@@ -624,7 +513,7 @@ async function saveConfig() {
     if (selectedProvider === 'custom' || selectedProvider === 'ollama') {
         base = document.getElementById('customBase').value.trim();
         model = document.getElementById('customModel').value.trim();
-        if (!base || !model) { showToast('请填写 API 地址 and 模型名称', true); return; }
+        if (!base || !model) { resetSaveBtn(); showToast('请填写 API 地址 and 模型名称', true); return; }
     }
 
     let newProviderConfig = buildOpenClawConfig(selectedProvider, base, model, apiKey);
@@ -684,34 +573,11 @@ async function saveConfig() {
         const sel = document.querySelector('.model-card.selected');
         if (sel) sel.dataset.apiKey = apiKey;
 
-        showToast('配置已保存！');
-        goStep(3);
-        const port = getPort();
-        document.getElementById('gatewayUrl').textContent = 'http://127.0.0.1:' + port;
-        renderPoyoMcp();
+        showToast('配置已保存！正在启动对话主面板...');
+        try { await fetch('/api/done', { method: 'POST' }); } catch(e) {}
     } catch (e) {
+        resetSaveBtn();
         showToast('保存失败: ' + e.message, true);
-    }
-}
-
-function renderPoyoMcp() {
-    const box = document.getElementById('poyoMcpBox');
-    if (selectedProvider !== 'poyo') { box.style.display = 'none'; return; }
-    const key = document.getElementById('apiKey').value.trim();
-    const cmd = `openclaw mcp add poyo --type streamable-http --url https://api.poyo.ai/mcp --headers "Authorization=Bearer ${key}"`;
-    document.getElementById('poyoMcpCmd').textContent = cmd;
-    box.style.display = 'block';
-}
-
-function copyPoyoCmd() {
-    const cmd = document.getElementById('poyoMcpCmd').textContent;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(cmd).then(() => showToast('已复制 PoYo MCP 挂载命令'));
-    } else {
-        const ta = document.createElement('textarea');
-        ta.value = cmd; document.body.appendChild(ta); ta.select();
-        document.execCommand('copy'); document.body.removeChild(ta);
-        showToast('已复制 PoYo MCP 挂载命令');
     }
 }
 
@@ -840,93 +706,20 @@ function escapeHtml(s) {
 }
 loadConfig();
 
-const stepParam = new URLSearchParams(window.location.search).get('step');
-if (stepParam) goStep(parseInt(stepParam));
+const stepParam = parseInt(new URLSearchParams(window.location.search).get('step') || '', 10);
+if (stepParam === 1 || stepParam === 2) goStep(stepParam);
 
-// Check WeChat plugin status on page load
-(async () => {
+async function openPortableDir(dir) {
     try {
-        const r = await fetch('/api/wechat/plugin-status');
-        const d = await r.json();
-        document.getElementById('wechatPluginStatus').textContent = d.installed ? '✅ 微信插件已就绪' : '💡 点击「连接微信」将自动安装插件';
-    } catch {}
-})();
-
-function getPort() {
-    const params = new URLSearchParams(window.location.search);
-    return params.get('port') || '18789';
-}
-
-function toggleChannel(card, type) {
-    const form = document.getElementById('form-' + type);
-    const isOpen = form.classList.contains('open');
-    if (isOpen) {
-        form.classList.remove('open');
-        card.classList.remove('selected');
-    } else {
-        form.classList.add('open');
-        card.classList.add('selected');
-        const firstInput = form.querySelector('input');
-        if (firstInput) setTimeout(() => firstInput.focus(), 100);
+        const res = await fetch('/api/open-dir', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dir })
+        });
+        if (!res.ok) showToast('❌ 打开目录失败', true);
+    } catch (e) {
+        showToast('❌ 打开目录失败: ' + e.message, true);
     }
-}
-
-// ── WeChat Login (OpenClaw Official) ──
-let wechatChannelOnline = false;
-let wechatStatusTimer = null;
-
-async function wechatLogin() {
-    const btn = document.getElementById('wechatLoginBtn');
-    const status = document.getElementById('wechatStatus');
-    const ps = document.getElementById('wechatPluginStatus');
-    btn.disabled = true; btn.textContent = '准备中...';
-
-    // Check and install plugin
-    try {
-        const pr = await fetch('/api/wechat/plugin-status');
-        const prData = await pr.json();
-        if (!prData.installed) {
-            ps.textContent = '⏳ 正在安装插件...';
-            const ir = await fetch('/api/wechat/install-plugin', { method: 'POST' });
-            const irData = await ir.json();
-            if (!irData.ok) { ps.textContent = '❌ 安装失败: ' + irData.error; btn.disabled = false; btn.textContent = '📱 连接微信'; return; }
-        }
-        ps.textContent = '✅ 插件已就绪';
-    } catch(e) { ps.textContent = '⚠️ 检查插件失败'; }
-
-    // Start login via OpenClaw CLI
-    status.textContent = '正在打开微信登录窗口...';
-    status.style.color = '#94a3b8';
-    try {
-        const res = await fetch('/api/wechat/login', { method: 'POST' });
-        const data = await res.json();
-        if (!data.ok) throw new Error(data.error || '登录启动失败');
-        status.textContent = '请在终端窗口中扫码登录...';
-        btn.textContent = '等待登录...';
-        startChannelPoll();
-    } catch(e) {
-        status.textContent = '❌ ' + e.message; status.style.color = '#ef4444';
-        btn.disabled = false; btn.textContent = '📱 连接微信';
-    }
-}
-
-function startChannelPoll() {
-    if (wechatStatusTimer) clearInterval(wechatStatusTimer);
-    const status = document.getElementById('wechatStatus');
-    const btn = document.getElementById('wechatLoginBtn');
-    wechatStatusTimer = setInterval(async () => {
-        try {
-            const res = await fetch('/api/wechat/channel-status');
-            const data = await res.json();
-            if (data.online) {
-                clearInterval(wechatStatusTimer); wechatStatusTimer = null;
-                wechatChannelOnline = true;
-                status.textContent = '✅ 微信已连接'; status.style.color = '#34d399';
-                btn.textContent = '✅ 已连接'; btn.disabled = true;
-                return;
-            }
-        } catch {}
-    }, 3000);
 }
 
 // ── Config Import / Export ──
@@ -1002,40 +795,6 @@ async function handleImportSkills(event) {
     showToast('❌ 文件解析失败: ' + e.message, true);
   }
   event.target.value = '';
-}
-
-async function launchOpenClaw() {
-    const channels = {};
-
-    const tgToken = document.getElementById('ch-telegram-token')?.value.trim();
-    if (tgToken) channels.telegram = { enabled: true, token: tgToken, dmPolicy: 'pairing' };
-
-    const qqId = document.getElementById('ch-qqbot-appid')?.value.trim();
-    const qqSecret = document.getElementById('ch-qqbot-secret')?.value.trim();
-    if (qqId && qqSecret) channels.qqbot = { enabled: true, appId: qqId, clientSecret: qqSecret };
-
-    const fsId = document.getElementById('ch-feishu-appid')?.value.trim();
-    const fsSecret = document.getElementById('ch-feishu-secret')?.value.trim();
-    if (fsId && fsSecret) channels.feishu = { enabled: true, appId: fsId, appSecret: fsSecret };
-
-    const wcBotId = document.getElementById('ch-wecom-botid')?.value.trim();
-    const wcSecret = document.getElementById('ch-wecom-secret')?.value.trim();
-    if (wcBotId && wcSecret) channels.wecom = { enabled: true, botId: wcBotId, secret: wcSecret };
-
-    if (Object.keys(channels).length > 0) {
-        try {
-            // Only send channels object — backend does deep merge.
-            // Do NOT fetch-rewrite-full because that deletes agents.list, gateway.mode, etc.
-            await fetch('/api/config', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ channels })
-            });
-        } catch(e) {}
-    }
-
-    showToast('配置已保存！正在跳转进入客户端...');
-    try { await fetch('/api/done', { method: 'POST' }); } catch(e) {}
 }
 </script>
 </body>

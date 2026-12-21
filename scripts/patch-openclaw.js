@@ -116,6 +116,50 @@ const SW_RULES = [
   },
 ];
 
+/** assets/index-*.css 的视觉补丁规则 */
+const CSS_RULES = [
+  {
+    id: "hide-model-speed-bar",
+    critical: true,
+    desc: "隐藏模型选择弹窗底部的 SPEED 标题及按钮栏 (保留 REASONING 滑块)",
+    pattern: /\.chat-controls__reasoning-options\{[^}]+\}(?:\/\*lubanai-hide-speed\*\/)?/g,
+    replace: (m) =>
+      m.includes("/*lubanai-hide-speed*/")
+        ? m
+        : `${m}/*lubanai-hide-speed*/.chat-controls__inline-select-section-label:has(+.chat-controls__reasoning-options--speed),.chat-controls__reasoning-options--speed{display:none!important}`,
+  },
+  {
+    id: "fix-composer-toolbar-overlap",
+    critical: true,
+    desc: "修复回复时或窄窗口下聊天输入框底部左侧图标挤压重叠 (不裁切模型选择下拉菜单)",
+    pattern: /\.chat-composer-model-control\{[^}]+\}(?:\/\*lubanai-toolbar-fix\*\/[\s\S]*?\.chat-controls__inline-select-model\{[^}]+\})?(?:\/\*lubanai-toolbar-fix-v2\*\/)?/g,
+    replace: (m) => {
+      if (m.includes("/*lubanai-toolbar-fix-v2*/")) return m;
+      const base = m.replace(/\/\*lubanai-toolbar-fix\*\/[\s\S]*$/, "");
+      return `${base}/*lubanai-toolbar-fix-v2*/.agent-chat__composer-controls .chat-settings-popover-wrapper,.agent-chat__composer-controls .chat-settings-chip,.agent-chat__composer-controls .chat-open-split-view,.agent-chat__composer-controls .agent-chat__composer-run-status{flex-shrink:0}.agent-chat__composer-controls .chat-composer-model-control{flex:0 1 auto;min-width:0;overflow:visible}.agent-chat__composer-controls .chat-composer-model-control .chat-controls__model,.agent-chat__composer-controls .chat-composer-model-control .chat-controls__inline-select{min-width:0;overflow:visible}.agent-chat__composer-controls .chat-composer-model-control .chat-controls__inline-select-trigger{min-width:0;max-width:100%}.agent-chat__composer-controls .chat-composer-model-control .chat-controls__inline-select-model{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`;
+    },
+  },
+];
+
+/** assets/zh-CN-*.js 的会话菜单汉化补丁规则 */
+const ZH_CN_RULES = [
+  {
+    id: "zh-cn-session-menu-l10n",
+    critical: true,
+    desc: "汉化简体中文包内漏翻的会话右键/更多菜单项",
+    pattern: /(?:renameSessionMenu:`Rename…`|markUnread:`Mark as unread`|markRead:`Mark as read`|forkSession:`Fork`|moveToGroupMenu:`Move to group`|deleteSessionMenu:`Delete…`)/g,
+    replace: (m) =>
+      ({
+        "renameSessionMenu:`Rename…`": "renameSessionMenu:`重命名…`",
+        "markUnread:`Mark as unread`": "markUnread:`标记为未读`",
+        "markRead:`Mark as read`": "markRead:`标记为已读`",
+        "forkSession:`Fork`": "forkSession:`派生会话`",
+        "moveToGroupMenu:`Move to group`": "moveToGroupMenu:`移动到分组`",
+        "deleteSessionMenu:`Delete…`": "deleteSessionMenu:`删除…`",
+      })[m] || m,
+  },
+];
+
 /** 可写性检查 + 友好错误提示 */
 function assertWritable(file) {
   try {
@@ -252,6 +296,28 @@ function main() {
     }
     for (const name of targets) {
       patchFile(path.join(ASSETS_DIR, name), ASSET_RULES, `assets/${name}`);
+    }
+
+    const cssTargets = entries.filter((f) => f.startsWith("index-") && f.endsWith(".css"));
+    if (cssTargets.length === 0) {
+      stats.missCritical += 1;
+      console.warn(
+        `${MARK} MISS assets/index-*.css 未找到 (assets 目录内没有 index-*.css, 可能文件名或打包结构已变化)`
+      );
+    }
+    for (const name of cssTargets) {
+      patchFile(path.join(ASSETS_DIR, name), CSS_RULES, `assets/${name}`);
+    }
+
+    const zhCnTargets = entries.filter((f) => f.startsWith("zh-CN-") && f.endsWith(".js"));
+    if (zhCnTargets.length === 0) {
+      stats.missCritical += 1;
+      console.warn(
+        `${MARK} MISS assets/zh-CN-*.js 未找到 (assets 目录内没有 zh-CN-*.js, 可能文件名或打包结构已变化)`
+      );
+    }
+    for (const name of zhCnTargets) {
+      patchFile(path.join(ASSETS_DIR, name), ZH_CN_RULES, `assets/${name}`);
     }
   } else {
     stats.missCritical += 1;

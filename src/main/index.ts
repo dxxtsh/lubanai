@@ -1,9 +1,12 @@
 import { app, BrowserWindow, Menu, Tray, nativeImage, NativeImage, shell, dialog, ipcMain, Notification } from 'electron';
-import { spawn, ChildProcess, execSync } from 'child_process';
+import { spawn, ChildProcess, exec } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import http from 'http';
+import https from 'https';
 import net from 'net';
+import crypto from 'crypto';
+import os from 'os';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -11,6 +14,7 @@ const __dirname = path.dirname(__filename);
 
 // ── Constants ──
 const APP_NAME = '钉哥联盟 AI 智盘';
+const UPDATE_MANIFEST_URL = 'https://updates.example.com/ai-zhipan/version.json';
 const DEFAULT_PORT = 18789;
 const MAX_PORT = 18799;
 const GATEWAY_STARTUP_TIMEOUT = 180000;
@@ -315,6 +319,15 @@ async function findAvailablePort(): Promise<number> {
   throw new Error(`No available port in range ${DEFAULT_PORT}-${MAX_PORT}`);
 }
 
+function execAsync(cmd: string, timeoutMs: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    exec(cmd, { cwd: appRoot, encoding: 'utf-8', timeout: timeoutMs }, (err, stdout) => {
+      if (err) reject(err);
+      else resolve(stdout || '');
+    });
+  });
+}
+
 // ── Mini HTTP Server for Config.html ──
 function startConfigServer(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -362,7 +375,7 @@ function startConfigServer(): Promise<number> {
             const token = getToken();
             mainWindow.loadURL(`http://127.0.0.1:${gatewayPort}/#token=${token}`);
           }
-        }, 500);
+        }, 100);
         return;
       }
 
@@ -388,7 +401,7 @@ function startConfigServer(): Promise<number> {
       if (url.pathname === '/api/wechat/channel-status' && req.method === 'GET') {
         try {
           const cmd = getOpenClawExecCmd('channels status');
-          const out = execSync(cmd, { cwd: appRoot, encoding: 'utf-8', timeout: 15000 });
+          const out = await execAsync(cmd, 15000);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ online: out.toLowerCase().includes('online'), status: out }));
         } catch {
@@ -400,7 +413,7 @@ function startConfigServer(): Promise<number> {
       if (url.pathname === '/api/wechat/install-plugin' && req.method === 'POST') {
         try {
           const cmd = getOpenClawExecCmd('plugins install "@tencent-weixin/openclaw-weixin"');
-          execSync(cmd, { cwd: appRoot, timeout: 60000 });
+          await execAsync(cmd, 60000);
           const cfg = getConfig();
           if (!cfg.plugins) cfg.plugins = {};
           if (!cfg.plugins.entries) cfg.plugins.entries = {};
@@ -419,7 +432,7 @@ function startConfigServer(): Promise<number> {
       if (url.pathname === '/api/wechat/plugin-status' && req.method === 'GET') {
         try {
           const cmd = getOpenClawExecCmd('plugins list --enabled');
-          const out = execSync(cmd, { cwd: appRoot, encoding: 'utf-8', timeout: 10000 });
+          const out = await execAsync(cmd, 10000);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ installed: out.includes('openclaw-weixin') }));
         } catch {
@@ -429,10 +442,35 @@ function startConfigServer(): Promise<number> {
         return;
       }
 
+      // Open portable directory (skills / docs)
+      if (url.pathname === '/api/open-dir' && req.method === 'POST') {
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          try {
+            const { dir } = JSON.parse(body || '{}');
+            if (dir !== 'skills' && dir !== 'docs') {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: 'Invalid directory' }));
+              return;
+            }
+            const target = dir === 'skills' ? getManagedSkillsDir() : path.join(appRoot, 'docs');
+            fs.mkdirSync(target, { recursive: true });
+            shell.openPath(target);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+          } catch (e: any) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: e.message }));
+          }
+        });
+        return;
+      }
+
       // Skills import/export
       if (url.pathname === '/api/config/export/skills' && req.method === 'GET') {
         try {
-          const skillsDir = path.join(appRoot, 'skills');
+          const skillsDir = getManagedSkillsDir();
           const files: Record<string, string> = {};
           if (fs.existsSync(skillsDir)) {
             const walk = (dir: string, prefix: string) => {
@@ -456,11 +494,12 @@ function startConfigServer(): Promise<number> {
         req.on('end', () => {
           try {
             const imported = JSON.parse(body);
-            const skillsDir = path.join(appRoot, 'skills');
-            fs.mkdirSync(skillsDir, { recursive: true });
+            const skillsDir = getManagedSkillsDir();
+            const resolvedBase = path.resolve(skillsDir) + path.sep;
             let count = 0;
             for (const [filePath, content] of Object.entries(imported)) {
-              const target = path.join(skillsDir, filePath);
+              const target = path.resolve(skillsDir, filePath);
+              if (!target.startsWith(resolvedBase)) continue;
               fs.mkdirSync(path.dirname(target), { recursive: true });
               fs.writeFileSync(target, content as string, 'utf-8');
               count++;
@@ -512,6 +551,18 @@ function startConfigServer(): Promise<number> {
         return;
       }
 
+      if (req.method === 'GET' && (url.pathname === '/channels' || url.pathname === '/Channels.html')) {
+        const channelsHtml = path.join(resourcesPath, 'Channels.html');
+        if (fs.existsSync(channelsHtml)) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          fs.createReadStream(channelsHtml).pipe(res);
+        } else {
+          res.writeHead(404);
+          res.end('Channels.html not found');
+        }
+        return;
+      }
+
       const configHtml = path.join(resourcesPath, 'Config.html');
       if (fs.existsSync(configHtml)) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -535,6 +586,10 @@ function startConfigServer(): Promise<number> {
 
 function getConfigURL(): string {
   return `http://127.0.0.1:${configServerPort}/?port=${gatewayPort}`;
+}
+
+function getChannelsURL(): string {
+  return `http://127.0.0.1:${configServerPort}/channels?port=${gatewayPort}`;
 }
 
 // ── Gateway Management ──
@@ -600,6 +655,7 @@ function startGateway(port: number): Promise<number> {
       }
 
       const req = http.get(`http://127.0.0.1:${port}/`, (res) => {
+        res.resume();
         // HTTP responds - now check WebSocket
         const socket = net.connect(port, '127.0.0.1', () => {
           const upgradeReq = [
@@ -686,7 +742,7 @@ function createWindow(): void {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
-      preload: path.join(__dirname, '..', 'preload', 'index.js'),
+      preload: path.join(__dirname, '..', 'preload', 'index.cjs'),
     },
   });
 
@@ -1263,7 +1319,14 @@ function loadAppPage(): void {
 
 function loadConfigPage(): void {
   if (!mainWindow || !gatewayReady || !configServerPort) return;
+  mainWindow.setTitle(`${APP_NAME} — 模型配置`);
   mainWindow.loadURL(getConfigURL());
+}
+
+function loadChannelsPage(): void {
+  if (!mainWindow || !gatewayReady || !configServerPort) return;
+  mainWindow.setTitle(`${APP_NAME} — 通信渠道配置`);
+  mainWindow.loadURL(getChannelsURL());
 }
 
 // ── Auto-start Helpers ──
@@ -1360,72 +1423,523 @@ function createTray(): void {
   }
 }
 
+// ── Skill Management & Auto Update Helpers ──
+function getManagedSkillsDir(): string {
+  const skillsDir = path.join(configDir, 'skills');
+  fs.mkdirSync(skillsDir, { recursive: true });
+  return skillsDir;
+}
+
+function openSkillsDirectory(): void {
+  shell.openPath(getManagedSkillsDir());
+}
+
+function isSafeSkillName(name: string): boolean {
+  if (!name || name === '.' || name === '..') return false;
+  if (/[\\/:*?"<>|]/.test(name) || /^[a-zA-Z]:/.test(name)) return false;
+  return true;
+}
+
+function validateExtractedTree(rootDir: string): void {
+  const resolvedRoot = path.resolve(rootDir) + path.sep;
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) {
+        throw new Error(`检测到不安全的符号链接: ${entry.name}`);
+      }
+      if (entry.name === '..' || /^[a-zA-Z]:/.test(entry.name)) {
+        throw new Error(`检测到非法路径名: ${entry.name}`);
+      }
+      const full = path.resolve(dir, entry.name);
+      if (!full.startsWith(resolvedRoot)) {
+        throw new Error(`检测到路径穿越: ${entry.name}`);
+      }
+      if (entry.isDirectory()) walk(full);
+    }
+  };
+  walk(rootDir);
+}
+
+function hasSkillMdInDir(dir: string): boolean {
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.toLowerCase() === 'skill.md') return true;
+      if (entry.isDirectory() && entry.name !== '__MACOSX') {
+        const sub = path.join(dir, entry.name);
+        if (fs.readdirSync(sub, { withFileTypes: true }).some((e) => e.isFile() && e.name.toLowerCase() === 'skill.md')) {
+          return true;
+        }
+      }
+    }
+  } catch {}
+  return false;
+}
+
+function installSkillEntryWithBackup(skillsDir: string, srcPath: string, destPath: string, isDir: boolean): void {
+  const resolvedRoot = path.resolve(skillsDir) + path.sep;
+  const resolvedDest = path.resolve(destPath);
+  if (!resolvedDest.startsWith(resolvedRoot)) {
+    throw new Error(`目标路径越界: ${destPath}`);
+  }
+
+  let bakRoot: string | null = null;
+  const existed = fs.existsSync(resolvedDest);
+  if (existed) {
+    bakRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lubanai-skillbak-'));
+    const bakPath = path.join(bakRoot, path.basename(resolvedDest));
+    if (fs.statSync(resolvedDest).isDirectory()) {
+      copyDirRecursiveSync(resolvedDest, bakPath);
+    } else {
+      fs.copyFileSync(resolvedDest, bakPath);
+    }
+  }
+
+  try {
+    if (existed) fs.rmSync(resolvedDest, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(resolvedDest), { recursive: true });
+    if (isDir) {
+      copyDirRecursiveSync(srcPath, resolvedDest);
+    } else {
+      fs.copyFileSync(srcPath, resolvedDest);
+    }
+  } catch (err) {
+    if (existed && bakRoot) {
+      try {
+        const bakPath = path.join(bakRoot, path.basename(resolvedDest));
+        fs.rmSync(resolvedDest, { recursive: true, force: true });
+        if (fs.statSync(bakPath).isDirectory()) {
+          copyDirRecursiveSync(bakPath, resolvedDest);
+        } else {
+          fs.copyFileSync(bakPath, resolvedDest);
+        }
+      } catch (rbErr) {
+        console.error(`[${APP_NAME}] Skill rollback failed:`, rbErr);
+      }
+    }
+    throw err;
+  } finally {
+    if (bakRoot) fs.rmSync(bakRoot, { recursive: true, force: true });
+  }
+}
+
+function copyDirRecursiveSync(src: string, dest: string): void {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      copyDirRecursiveSync(srcPath, destPath);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
+async function extractZipToTemp(zipPath: string, destDir: string): Promise<void> {
+  fs.mkdirSync(destDir, { recursive: true });
+  if (process.platform === 'win32') {
+    const safeZip = zipPath.replace(/'/g, "''");
+    const safeDest = destDir.replace(/'/g, "''");
+    const psCmd = `powershell -NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath '${safeZip}' -DestinationPath '${safeDest}' -Force"`;
+    await execAsync(psCmd, 120000);
+  } else {
+    const safeZip = zipPath.replace(/"/g, '\\"');
+    const safeDest = destDir.replace(/"/g, '\\"');
+    await execAsync(`unzip -oq "${safeZip}" -d "${safeDest}"`, 120000);
+  }
+}
+
+async function importSkillFiles(): Promise<void> {
+  const res = await dialog.showOpenDialog(mainWindow!, {
+    title: '导入 Skill (.zip / .md)',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Skill 文件', extensions: ['zip', 'md'] }],
+  });
+  if (res.canceled || res.filePaths.length === 0) return;
+
+  const skillsDir = getManagedSkillsDir();
+
+  const succeeded: string[] = [];
+  const skipped: string[] = [];
+  const failures: string[] = [];
+  const warnings: string[] = [];
+
+  for (const filePath of res.filePaths) {
+    const ext = path.extname(filePath).toLowerCase();
+    const baseName = path.basename(filePath);
+    try {
+      if (ext === '.md') {
+        let skillFolderName = '';
+        if (baseName.toLowerCase() === 'skill.md') {
+          const parentName = path.basename(path.dirname(filePath));
+          if (!isSafeSkillName(parentName)) {
+            skipped.push(`${baseName}: 无法确定父目录技能名，请放入具名文件夹或重命名为 <技能名>.md`);
+            continue;
+          }
+          skillFolderName = parentName;
+          const targetFile = path.join(skillsDir, skillFolderName, 'SKILL.md');
+          if (fs.existsSync(targetFile)) {
+            const ans = await dialog.showMessageBox(mainWindow!, {
+              type: 'question',
+              title: 'Skill 已存在',
+              message: `技能 "${skillFolderName}" 的 SKILL.md 已存在`,
+              detail: `目标路径: ${targetFile}\n是否覆盖已有文件？（覆盖前会自动备份）`,
+              buttons: ['覆盖', '跳过'],
+              defaultId: 0,
+              cancelId: 1,
+            });
+            if (ans.response !== 0) {
+              skipped.push(`${baseName} (${skillFolderName}): 用户选择跳过已存在技能`);
+              continue;
+            }
+          }
+        } else {
+          skillFolderName = path.basename(filePath, path.extname(filePath)).trim();
+          if (!isSafeSkillName(skillFolderName)) {
+            failures.push(`${baseName}: 技能名称包含非法字符`);
+            continue;
+          }
+        }
+
+        const targetFile = path.join(skillsDir, skillFolderName, 'SKILL.md');
+        installSkillEntryWithBackup(skillsDir, filePath, targetFile, false);
+        succeeded.push(`${baseName} -> ${skillFolderName}/SKILL.md`);
+      } else if (ext === '.zip') {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lubanai-skill-'));
+        try {
+          await extractZipToTemp(filePath, tmpDir);
+          validateExtractedTree(tmpDir);
+
+          const entries = fs.readdirSync(tmpDir, { withFileTypes: true }).filter((e) => e.name !== '__MACOSX');
+          let sourceRoot = tmpDir;
+          if (entries.length === 1 && entries[0].isDirectory()) {
+            const singleDir = path.join(tmpDir, entries[0].name);
+            const inner = fs.readdirSync(singleDir, { withFileTypes: true });
+            const hasDirectSkillMd = inner.some((e) => e.isFile() && e.name.toLowerCase() === 'skill.md');
+            const hasSubDirs = inner.some((e) => e.isDirectory() && e.name !== '__MACOSX');
+            if (!hasDirectSkillMd && hasSubDirs) {
+              sourceRoot = singleDir;
+            }
+          }
+
+          if (!hasSkillMdInDir(sourceRoot)) {
+            warnings.push(`${baseName}: 未检测到 SKILL.md，已导入但可能无法被自动识别`);
+          }
+
+          let importedEntries = 0;
+          for (const entry of fs.readdirSync(sourceRoot, { withFileTypes: true })) {
+            if (entry.name === '__MACOSX' || entry.name === 'openclaw.json' || entry.name === 'data') continue;
+            if (!isSafeSkillName(entry.name)) {
+              throw new Error(`非法条目名称: ${entry.name}`);
+            }
+            const s = path.join(sourceRoot, entry.name);
+            const d = path.join(skillsDir, entry.name);
+            installSkillEntryWithBackup(skillsDir, s, d, entry.isDirectory());
+            importedEntries += 1;
+          }
+          if (importedEntries === 0) {
+            skipped.push(`${baseName}: 压缩包内没有可导入的 Skill 内容`);
+          } else {
+            succeeded.push(`${baseName} (${importedEntries} 项)`);
+          }
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+      } else {
+        skipped.push(`${baseName}: 不支持的文件类型`);
+      }
+    } catch (e: any) {
+      failures.push(`${baseName}: ${e?.message || String(e)}`);
+    }
+  }
+
+  const lines = [
+    `目标目录: ${skillsDir}`,
+    `成功: ${succeeded.length} | 跳过: ${skipped.length} | 失败: ${failures.length}`,
+  ];
+  if (succeeded.length > 0) lines.push('', '【成功】', ...succeeded);
+  if (skipped.length > 0) lines.push('', '【跳过】', ...skipped);
+  if (warnings.length > 0) lines.push('', '【提示】', ...warnings);
+  if (failures.length > 0) lines.push('', '【失败】', ...failures);
+
+  await dialog.showMessageBox(mainWindow!, {
+    type: failures.length > 0 && succeeded.length === 0 ? 'error' : (warnings.length > 0 || failures.length > 0 ? 'warning' : 'info'),
+    title: '导入 Skill 结果',
+    message: failures.length === 0 ? 'Skill 导入完成' : 'Skill 导入存在异常',
+    detail: lines.join('\n'),
+  });
+}
+
+function getCurrentAppVersion(): string {
+  try {
+    const pkgPath = path.join(appRoot, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+      if (pkg?.version) return String(pkg.version);
+    }
+  } catch {}
+  return app.getVersion() || '0.0.0';
+}
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function requestWithRedirects(urlStr: string, redirectsLeft = 5): Promise<http.IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const client = urlStr.startsWith('https:') ? https : http;
+    const req = client.get(urlStr, { timeout: 20000 }, (res) => {
+      const status = res.statusCode || 0;
+      if (status >= 300 && status < 400 && res.headers.location && redirectsLeft > 0) {
+        res.resume();
+        const nextUrl = new URL(res.headers.location, urlStr).toString();
+        resolve(requestWithRedirects(nextUrl, redirectsLeft - 1));
+        return;
+      }
+      if (status < 200 || status >= 300) {
+        res.resume();
+        reject(new Error(`HTTP ${status}`));
+        return;
+      }
+      resolve(res);
+    });
+    req.on('timeout', () => { req.destroy(new Error('请求超时')); });
+    req.on('error', reject);
+  });
+}
+
+async function fetchJson(urlStr: string): Promise<any> {
+  const res = await requestWithRedirects(urlStr);
+  return await new Promise((resolve, reject) => {
+    let raw = '';
+    res.setEncoding('utf-8');
+    res.on('data', (chunk) => (raw += chunk));
+    res.on('end', () => {
+      try { resolve(JSON.parse(raw)); } catch (e) { reject(e); }
+    });
+    res.on('error', reject);
+  });
+}
+
+async function downloadFile(urlStr: string, destPath: string): Promise<void> {
+  const res = await requestWithRedirects(urlStr);
+  await new Promise<void>((resolve, reject) => {
+    const out = fs.createWriteStream(destPath);
+    res.pipe(out);
+    out.on('finish', () => { out.close(() => resolve()); });
+    out.on('error', reject);
+    res.on('error', reject);
+  });
+}
+
+function computeFileSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (d) => hash.update(d));
+    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('error', reject);
+  });
+}
+
+async function checkForUpdates(): Promise<void> {
+  if (!UPDATE_MANIFEST_URL || UPDATE_MANIFEST_URL.includes('updates.example.com')) {
+    await dialog.showMessageBox(mainWindow!, {
+      type: 'info',
+      title: '检查更新',
+      message: '暂未配置正式更新源',
+      detail: `当前更新清单仍为示例占位地址：\n${UPDATE_MANIFEST_URL}\n\n请替换为真实的 Cloudflare R2 公开桶地址后再试。`,
+    });
+    return;
+  }
+
+  let manifest: { version?: string; notes?: string; url?: string; sha256?: string };
+  try {
+    manifest = await fetchJson(UPDATE_MANIFEST_URL);
+  } catch (e: any) {
+    await dialog.showMessageBox(mainWindow!, {
+      type: 'warning',
+      title: '检查更新',
+      message: '无法连接到更新服务器',
+      detail: `请检查网络连接或稍后重试。\n(${e?.message || String(e)})`,
+    });
+    return;
+  }
+
+  const currentVersion = getCurrentAppVersion();
+  const remoteVersion = String(manifest?.version || '').trim();
+  if (!remoteVersion || !manifest?.url) {
+    await dialog.showMessageBox(mainWindow!, {
+      type: 'warning',
+      title: '检查更新',
+      message: '更新清单格式无效',
+      detail: '未获取到有效的版本号或补丁包下载地址。',
+    });
+    return;
+  }
+
+  if (compareSemver(remoteVersion, currentVersion) <= 0) {
+    await dialog.showMessageBox(mainWindow!, {
+      type: 'info',
+      title: '检查更新',
+      message: '当前已是最新版本',
+      detail: `当前版本: v${currentVersion}`,
+    });
+    return;
+  }
+
+  const choice = await dialog.showMessageBox(mainWindow!, {
+    type: 'info',
+    title: '发现新版本',
+    message: `发现新版本 v${remoteVersion}（当前 v${currentVersion}）`,
+    detail: manifest.notes ? `更新说明：\n${manifest.notes}` : '包含功能优化与问题修复。',
+    buttons: ['立即更新', '取消'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (choice.response !== 0) return;
+
+  const tmpZip = path.join(os.tmpdir(), `lubanai-update-${Date.now()}.zip`);
+  const extractDir = path.join(os.tmpdir(), `lubanai-extract-${Date.now()}`);
+  const backupDir = path.join(os.tmpdir(), `lubanai-backup-${Date.now()}`);
+  let backedUp = false;
+
+  try {
+    await downloadFile(manifest.url, tmpZip);
+
+    if (manifest.sha256 && String(manifest.sha256).trim()) {
+      const actualSha = (await computeFileSha256(tmpZip)).toLowerCase();
+      const expectedSha = String(manifest.sha256).trim().toLowerCase();
+      if (actualSha !== expectedSha) {
+        throw new Error(`SHA256 校验失败（期望 ${expectedSha}，实际 ${actualSha}）`);
+      }
+    }
+
+    await extractZipToTemp(tmpZip, extractDir);
+
+    // Unwrap single top-level directory if present
+    let patchRoot = extractDir;
+    const topEntries = fs.readdirSync(extractDir, { withFileTypes: true }).filter((e) => e.name !== '__MACOSX');
+    if (topEntries.length === 1 && topEntries[0].isDirectory()) {
+      const candidate = path.join(extractDir, topEntries[0].name);
+      if (
+        fs.existsSync(path.join(candidate, 'dist')) ||
+        fs.existsSync(path.join(candidate, 'resources')) ||
+        fs.existsSync(path.join(candidate, 'scripts'))
+      ) {
+        patchRoot = candidate;
+      }
+    }
+
+    // Backup current dist/ and resources/
+    fs.mkdirSync(backupDir, { recursive: true });
+    for (const dirName of ['dist', 'resources']) {
+      const srcDir = path.join(appRoot, dirName);
+      if (fs.existsSync(srcDir)) {
+        copyDirRecursiveSync(srcDir, path.join(backupDir, dirName));
+      }
+    }
+    backedUp = true;
+
+    // Whitelist overwrite ONLY: dist/, resources/, scripts/patch-openclaw.js
+    for (const dirName of ['dist', 'resources']) {
+      const patchDir = path.join(patchRoot, dirName);
+      if (fs.existsSync(patchDir)) {
+        copyDirRecursiveSync(patchDir, path.join(appRoot, dirName));
+      }
+    }
+    const patchScriptSrc = path.join(patchRoot, 'scripts', 'patch-openclaw.js');
+    if (fs.existsSync(patchScriptSrc)) {
+      const scriptsDestDir = path.join(appRoot, 'scripts');
+      fs.mkdirSync(scriptsDestDir, { recursive: true });
+      fs.copyFileSync(patchScriptSrc, path.join(scriptsDestDir, 'patch-openclaw.js'));
+    }
+
+    // Silently run patch-openclaw.js in background
+    try {
+      await execAsync('node scripts/patch-openclaw.js', 60000);
+    } catch (patchErr) {
+      console.warn(`[${APP_NAME}] Post-update patch-openclaw.js warning:`, patchErr);
+    }
+
+    await dialog.showMessageBox(mainWindow!, {
+      type: 'info',
+      title: '更新完成',
+      message: '更新完成，点击确定重启生效',
+      buttons: ['确定'],
+    });
+    app.relaunch();
+    app.exit(0);
+  } catch (err: any) {
+    if (backedUp) {
+      try {
+        for (const dirName of ['dist', 'resources']) {
+          const bDir = path.join(backupDir, dirName);
+          if (fs.existsSync(bDir)) {
+            copyDirRecursiveSync(bDir, path.join(appRoot, dirName));
+          }
+        }
+      } catch (rbErr) {
+        console.error(`[${APP_NAME}] Rollback failed:`, rbErr);
+      }
+    }
+    await dialog.showMessageBox(mainWindow!, {
+      type: 'error',
+      title: '更新失败',
+      message: '更新过程中发生错误，已自动回滚至原版本',
+      detail: err?.message || String(err),
+    });
+  } finally {
+    fs.rmSync(tmpZip, { force: true });
+    fs.rmSync(extractDir, { recursive: true, force: true });
+    fs.rmSync(backupDir, { recursive: true, force: true });
+  }
+}
+
 // ── Menu ──
 function createMenu(): void {
   const template: Electron.MenuItemConstructorOptions[] = [
     {
       label: APP_NAME,
       submenu: [
-        { label: `关于 ${APP_NAME}`, role: 'about' },
+        { label: '模型配置', accelerator: 'CmdOrCtrl+,', click: () => loadConfigPage() },
+        { label: '通信渠道配置', accelerator: 'CmdOrCtrl+Shift+C', click: () => loadChannelsPage() },
         { type: 'separator' },
-        { label: '模型与渠道配置', accelerator: 'CmdOrCtrl+,', click: () => loadConfigPage() },
-        { label: '对话主面板', accelerator: 'CmdOrCtrl+D', click: () => loadAppPage() },
+        { label: '导入 Skill (.zip / .md)...', click: () => { void importSkillFiles(); } },
+        { label: '打开 Skills 目录', click: () => openSkillsDirectory() },
         { type: 'separator' },
-        { label: '打开数据目录', click: () => shell.openPath(appRoot) },
+        { label: '检查更新...', click: () => { void checkForUpdates(); } },
         { type: 'separator' },
-        {
-          label: '关闭时最小化到托盘（后台常驻）',
-          type: 'checkbox',
-          checked: keepRunningInBackground,
-          click: (menuItem: any) => {
-            keepRunningInBackground = menuItem.checked;
-            updateTrayMenu();
-          },
-        },
-        {
-          label: '开机自动启动',
-          type: 'checkbox',
-          checked: getAutoStart(),
-          click: (menuItem: any) => {
-            setAutoStart(menuItem.checked);
-            updateTrayMenu();
-          },
-        },
-        { type: 'separator' },
-        {
-          label: '退出',
-          accelerator: 'CmdOrCtrl+Q',
-          click: () => {
-            isQuitting = true;
-            app.quit();
-          },
-        },
+        { label: '退出', role: 'quit' },
       ],
     },
     {
-      label: '编辑',
+      label: '工具',
       submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
+        { label: '撤销', role: 'undo' },
+        { label: '重做', role: 'redo' },
         { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'selectAll' },
-      ],
-    },
-    {
-      label: '视图',
-      submenu: [
-        { role: 'reload' },
-        { role: 'forceReload' },
-        { role: 'toggleDevTools' },
+        { label: '剪切', role: 'cut' },
+        { label: '复制', role: 'copy' },
+        { label: '粘贴', role: 'paste' },
+        { label: '全选', role: 'selectAll' },
         { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
+        { label: '刷新页面', role: 'reload' },
+        { label: '强制刷新', role: 'forceReload' },
+        { label: '开发者工具', role: 'toggleDevTools' },
         { type: 'separator' },
-        { role: 'togglefullscreen' },
+        { label: '实际大小', role: 'resetZoom' },
+        { label: '放大', role: 'zoomIn' },
+        { label: '缩小', role: 'zoomOut' },
+        { type: 'separator' },
+        { label: '全屏', role: 'togglefullscreen' },
       ],
     },
   ];
@@ -1464,6 +1978,7 @@ if (!gotTheLock) {
   });
 
   // ── App Lifecycle ──
+  app.disableHardwareAcceleration();
   app.whenReady().then(async () => {
     console.log(`[${APP_NAME}] starting...`);
 

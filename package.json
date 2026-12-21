@@ -11,7 +11,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "tsc && electron . --dev",
-    "build": "tsc",
+    "build": "tsc && node -e \"const fs=require('fs');const s=fs.readFileSync('dist/src/preload/index.js','utf8').replace(/^import\\s+\\{([^}]+)\\}\\s+from\\s+['\\\"]electron['\\\"];?/m,'const {$1} = require(\\'electron\\');');fs.writeFileSync('dist/src/preload/index.cjs',s);\"",
     "build:electron": "tsc && electron-builder",
     "electron:dev": "tsc && electron . --dev",
     "electron:build": "tsc && electron-builder",
