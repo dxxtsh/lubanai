@@ -1,5 +1,5 @@
 import { app, BrowserWindow, Menu, Tray, nativeImage, NativeImage, shell, dialog, ipcMain, Notification } from 'electron';
-import { spawn, ChildProcess, exec } from 'child_process';
+import { spawn, ChildProcess, exec, execFileSync } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import http from 'http';
@@ -239,6 +239,43 @@ function cleanupOpenClawState(): void {
   }
 }
 
+function ensureWorkspaceGitIdentity(): void {
+  try {
+    const workspaceDir = path.join(appRoot, '.openclaw', 'workspace');
+    const gitDir = path.join(workspaceDir, '.git');
+    if (!fs.existsSync(gitDir)) return;
+
+    const getLocalGitConfig = (key: string): string => {
+      try {
+        return execFileSync('git', ['config', '--local', '--get', key], {
+          cwd: workspaceDir,
+          encoding: 'utf-8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim();
+      } catch {
+        return '';
+      }
+    };
+
+    if (!getLocalGitConfig('user.name')) {
+      execFileSync('git', ['config', '--local', 'user.name', 'OpenClaw'], {
+        cwd: workspaceDir,
+        stdio: 'ignore',
+      });
+      console.log(`[${APP_NAME}] Initialized workspace git user.name`);
+    }
+    if (!getLocalGitConfig('user.email')) {
+      execFileSync('git', ['config', '--local', 'user.email', 'openclaw@local'], {
+        cwd: workspaceDir,
+        stdio: 'ignore',
+      });
+      console.log(`[${APP_NAME}] Initialized workspace git user.email`);
+    }
+  } catch (e) {
+    console.warn(`[${APP_NAME}] Failed to ensure workspace git identity:`, e);
+  }
+}
+
 function ensureConfigHasGatewayMode(config: any): void {
   if (!config.gateway || typeof config.gateway !== 'object') {
     config.gateway = {};
@@ -370,12 +407,22 @@ function startConfigServer(): Promise<number> {
       if (req.method === 'POST' && url.pathname === '/api/done') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true }));
-        setTimeout(() => {
-          if (mainWindow && gatewayReady) {
-            const token = getToken();
-            mainWindow.loadURL(`http://127.0.0.1:${gatewayPort}/#token=${token}`);
+        (async () => {
+          try {
+            await restartGateway();
+            ensureWorkspaceGitIdentity();
+            if (mainWindow && gatewayReady) {
+              const token = getToken();
+              mainWindow.loadURL(`http://127.0.0.1:${gatewayPort}/#token=${token}`);
+            }
+          } catch (err) {
+            console.error(`[${APP_NAME}] Failed to restart gateway after /api/done:`, err);
+            if (mainWindow && gatewayReady) {
+              const token = getToken();
+              mainWindow.loadURL(`http://127.0.0.1:${gatewayPort}/#token=${token}`);
+            }
           }
-        }, 100);
+        })();
         return;
       }
 
@@ -716,6 +763,48 @@ function stopGateway(): void {
       if (gatewayProcess) gatewayProcess.kill('SIGKILL');
     }, 5000);
   }
+}
+
+function stopGatewayAndWait(timeoutMs = 6000): Promise<void> {
+  return new Promise((resolve) => {
+    const proc = gatewayProcess;
+    if (!proc) {
+      gatewayReady = false;
+      resolve();
+      return;
+    }
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      gatewayReady = false;
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      if (gatewayProcess === proc) {
+        try { proc.kill('SIGKILL'); } catch {}
+        gatewayProcess = null;
+      }
+      finish();
+    }, timeoutMs);
+    proc.once('exit', finish);
+    stopGateway();
+  });
+}
+
+let gatewayRestartPromise: Promise<void> | null = null;
+async function restartGateway(): Promise<void> {
+  if (gatewayRestartPromise) return gatewayRestartPromise;
+  gatewayRestartPromise = (async () => {
+    console.log(`[${APP_NAME}] Restarting gateway to apply updated config...`);
+    await stopGatewayAndWait();
+    const targetPort = (await isPortAvailable(gatewayPort)) ? gatewayPort : await findAvailablePort();
+    await startGateway(targetPort);
+  })().finally(() => {
+    gatewayRestartPromise = null;
+  });
+  return gatewayRestartPromise;
 }
 
 function showMainWindow(): void {
@@ -2019,6 +2108,7 @@ if (!gotTheLock) {
 
     ensureConfig();
     ensureConfigStructure();
+    ensureWorkspaceGitIdentity();
     cleanupOpenClawState();
     createMenu();
     setupIPC();
@@ -2030,6 +2120,7 @@ if (!gotTheLock) {
     try {
       const port = await findAvailablePort();
       await startGateway(port);
+      ensureWorkspaceGitIdentity();
 
       if (hasModelConfigured()) {
         loadAppPage();

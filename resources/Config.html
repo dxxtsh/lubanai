@@ -296,14 +296,6 @@ body {
             <button class="btn btn-secondary" onclick="goStep(1)">← 返回上一步</button>
             <button class="btn btn-primary" id="saveBtn" onclick="saveConfig()">保存并启动 🚀</button>
         </div>
-
-        <div class="io-bar" style="display:flex; gap:8px; justify-content:center; margin-top:20px; padding:12px; background:rgba(30,41,59,0.3); border-radius:10px; flex-wrap:wrap;">
-            <button class="btn btn-secondary" onclick="document.getElementById('importFileInput').click()" style="padding:6px 12px; font-size:0.78em;">📥 导入配置</button>
-            <button class="btn btn-secondary" onclick="exportConfig()" style="padding:6px 12px; font-size:0.78em;">📤 导出配置</button>
-            <button class="btn btn-secondary" onclick="exportSkills()" style="padding:6px 12px; font-size:0.78em;">📤 导出 Skills</button>
-            <input type="file" id="importFileInput" accept=".json" style="display:none" onchange="handleImportFile(event)">
-        </div>
-        <div id="importResult" style="text-align:center; color:#94a3b8; font-size:0.78em; margin-top:6px;"></div>
     </div>
 </div>
 
@@ -668,61 +660,6 @@ loadConfig();
 
 const stepParam = parseInt(new URLSearchParams(window.location.search).get('step') || '', 10);
 if (stepParam === 1 || stepParam === 2) goStep(stepParam);
-
-// ── Config Import / Export ──
-async function handleImportFile(event) {
-  const file = event.target.files[0];
-  const resultEl = document.getElementById('importResult');
-  if (!file) return;
-  try {
-    const text = await file.text();
-    const json = JSON.parse(text);
-    const res = await fetch('/api/config/import', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json)
-    });
-    const data = await res.json();
-    if (data.ok) {
-      resultEl.textContent = `✅ 已导入，自动备份: ${data.backup || 'config.bak'}`;
-      showToast('✅ 配置已导入');
-      setTimeout(() => location.reload(), 1000);
-    } else {
-      resultEl.textContent = '❌ 导入失败: ' + (data.error || '未知错误');
-    }
-  } catch(e) {
-    resultEl.textContent = '❌ 文件解析失败: ' + e.message;
-  }
-  event.target.value = '';
-}
-async function exportConfig() {
-  try {
-    const res = await fetch('/api/config/export');
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = 'lubanai-config.json';
-    document.body.appendChild(a); a.click();
-    document.body.removeChild(a); URL.revokeObjectURL(url);
-    showToast('✅ 已导出完整配置');
-  } catch(e) {
-    showToast('❌ 导出失败: ' + e.message, true);
-  }
-}
-
-// ── Skills Import / Export ──
-async function exportSkills() {
-  try {
-    const res = await fetch('/api/config/export/skills');
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = 'lubanai-skills.json';
-    document.body.appendChild(a); a.click();
-    document.body.removeChild(a); URL.revokeObjectURL(url);
-    showToast('✅ 已导出 Skills');
-  } catch(e) {
-    showToast('❌ 导出失败: ' + e.message, true);
-  }
-}
 </script>
 </body>
 </html>

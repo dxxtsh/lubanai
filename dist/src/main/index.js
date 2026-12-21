@@ -1,5 +1,5 @@
 import { app, BrowserWindow, Menu, Tray, nativeImage, shell, dialog, ipcMain, Notification } from 'electron';
-import { spawn, exec } from 'child_process';
+import { spawn, exec, execFileSync } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import http from 'http';
@@ -225,6 +225,43 @@ function cleanupOpenClawState() {
         console.error(`[${APP_NAME}] Failed to cleanup OpenClaw state:`, e);
     }
 }
+function ensureWorkspaceGitIdentity() {
+    try {
+        const workspaceDir = path.join(appRoot, '.openclaw', 'workspace');
+        const gitDir = path.join(workspaceDir, '.git');
+        if (!fs.existsSync(gitDir))
+            return;
+        const getLocalGitConfig = (key) => {
+            try {
+                return execFileSync('git', ['config', '--local', '--get', key], {
+                    cwd: workspaceDir,
+                    encoding: 'utf-8',
+                    stdio: ['ignore', 'pipe', 'ignore'],
+                }).trim();
+            }
+            catch {
+                return '';
+            }
+        };
+        if (!getLocalGitConfig('user.name')) {
+            execFileSync('git', ['config', '--local', 'user.name', 'OpenClaw'], {
+                cwd: workspaceDir,
+                stdio: 'ignore',
+            });
+            console.log(`[${APP_NAME}] Initialized workspace git user.name`);
+        }
+        if (!getLocalGitConfig('user.email')) {
+            execFileSync('git', ['config', '--local', 'user.email', 'openclaw@local'], {
+                cwd: workspaceDir,
+                stdio: 'ignore',
+            });
+            console.log(`[${APP_NAME}] Initialized workspace git user.email`);
+        }
+    }
+    catch (e) {
+        console.warn(`[${APP_NAME}] Failed to ensure workspace git identity:`, e);
+    }
+}
 function ensureConfigHasGatewayMode(config) {
     if (!config.gateway || typeof config.gateway !== 'object') {
         config.gateway = {};
@@ -354,12 +391,23 @@ function startConfigServer() {
             if (req.method === 'POST' && url.pathname === '/api/done') {
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ ok: true }));
-                setTimeout(() => {
-                    if (mainWindow && gatewayReady) {
-                        const token = getToken();
-                        mainWindow.loadURL(`http://127.0.0.1:${gatewayPort}/#token=${token}`);
+                (async () => {
+                    try {
+                        await restartGateway();
+                        ensureWorkspaceGitIdentity();
+                        if (mainWindow && gatewayReady) {
+                            const token = getToken();
+                            mainWindow.loadURL(`http://127.0.0.1:${gatewayPort}/#token=${token}`);
+                        }
                     }
-                }, 100);
+                    catch (err) {
+                        console.error(`[${APP_NAME}] Failed to restart gateway after /api/done:`, err);
+                        if (mainWindow && gatewayReady) {
+                            const token = getToken();
+                            mainWindow.loadURL(`http://127.0.0.1:${gatewayPort}/#token=${token}`);
+                        }
+                    }
+                })();
                 return;
             }
             // WeChat endpoints (cross-platform via OpenClaw)
@@ -714,6 +762,51 @@ function stopGateway() {
                 gatewayProcess.kill('SIGKILL');
         }, 5000);
     }
+}
+function stopGatewayAndWait(timeoutMs = 6000) {
+    return new Promise((resolve) => {
+        const proc = gatewayProcess;
+        if (!proc) {
+            gatewayReady = false;
+            resolve();
+            return;
+        }
+        let settled = false;
+        const finish = () => {
+            if (settled)
+                return;
+            settled = true;
+            clearTimeout(timer);
+            gatewayReady = false;
+            resolve();
+        };
+        const timer = setTimeout(() => {
+            if (gatewayProcess === proc) {
+                try {
+                    proc.kill('SIGKILL');
+                }
+                catch { }
+                gatewayProcess = null;
+            }
+            finish();
+        }, timeoutMs);
+        proc.once('exit', finish);
+        stopGateway();
+    });
+}
+let gatewayRestartPromise = null;
+async function restartGateway() {
+    if (gatewayRestartPromise)
+        return gatewayRestartPromise;
+    gatewayRestartPromise = (async () => {
+        console.log(`[${APP_NAME}] Restarting gateway to apply updated config...`);
+        await stopGatewayAndWait();
+        const targetPort = (await isPortAvailable(gatewayPort)) ? gatewayPort : await findAvailablePort();
+        await startGateway(targetPort);
+    })().finally(() => {
+        gatewayRestartPromise = null;
+    });
+    return gatewayRestartPromise;
 }
 function showMainWindow() {
     if (!mainWindow) {
@@ -2009,6 +2102,7 @@ else {
         console.log(`[${APP_NAME}] starting...`);
         ensureConfig();
         ensureConfigStructure();
+        ensureWorkspaceGitIdentity();
         cleanupOpenClawState();
         createMenu();
         setupIPC();
@@ -2018,6 +2112,7 @@ else {
         try {
             const port = await findAvailablePort();
             await startGateway(port);
+            ensureWorkspaceGitIdentity();
             if (hasModelConfigured()) {
                 loadAppPage();
             }

@@ -26,6 +26,7 @@ const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.resolve(__dirname, "..");
 
 const CONTROL_UI_DIR = path.join(PROJECT_ROOT, "node_modules", "openclaw", "dist", "control-ui");
+const OPENCLAW_DIST_DIR = path.join(PROJECT_ROOT, "node_modules", "openclaw", "dist");
 const ASSETS_DIR = path.join(CONTROL_UI_DIR, "assets");
 const SW_FILE = path.join(CONTROL_UI_DIR, "sw.js");
 
@@ -157,6 +158,17 @@ const ZH_CN_RULES = [
         "moveToGroupMenu:`Move to group`": "moveToGroupMenu:`移动到分组`",
         "deleteSessionMenu:`Delete…`": "deleteSessionMenu:`删除…`",
       })[m] || m,
+  },
+];
+
+/** openclaw/dist/chat-*.js 的后端补丁规则 */
+const CHAT_BACKEND_RULES = [
+  {
+    id: "chat-startup-model-catalog-timeout",
+    critical: true,
+    desc: "调大 chat.startup 的 modelCatalog 超时 (25ms -> 1000ms), 避免冷启动退化为 off",
+    pattern: /const CHAT_STARTUP_OPTIONAL_MODEL_CATALOG_TIMEOUT_MS\s*=\s*(?:25|1000)\s*;/g,
+    replace: (m) => (m.includes("1000") ? m : m.replace(/=\s*25\s*;/, "= 1000;")),
   },
 ];
 
@@ -330,6 +342,33 @@ function main() {
   } else {
     stats.missCritical += 1;
     console.warn(`${MARK} MISS sw.js 不存在: ${path.relative(PROJECT_ROOT, SW_FILE)}`);
+  }
+
+  // 2.5) openclaw/dist/chat-*.js (chat.startup modelCatalog 超时补丁)
+  if (fs.existsSync(OPENCLAW_DIST_DIR)) {
+    let distEntries = [];
+    try {
+      distEntries = fs.readdirSync(OPENCLAW_DIST_DIR);
+    } catch (err) {
+      reportFsError(err, OPENCLAW_DIST_DIR, "读取目录");
+    }
+    const chatTargets = distEntries.filter((f) => {
+      if (!f.startsWith("chat-") || !f.endsWith(".js")) return false;
+      try {
+        return fs.readFileSync(path.join(OPENCLAW_DIST_DIR, f), "utf8").includes("CHAT_STARTUP_OPTIONAL_MODEL_CATALOG_TIMEOUT_MS");
+      } catch {
+        return false;
+      }
+    });
+    if (chatTargets.length === 0) {
+      stats.missCritical += 1;
+      console.warn(
+        `${MARK} MISS dist/chat-*.js 未找到含 CHAT_STARTUP_OPTIONAL_MODEL_CATALOG_TIMEOUT_MS 的文件`
+      );
+    }
+    for (const name of chatTargets) {
+      patchFile(path.join(OPENCLAW_DIST_DIR, name), CHAT_BACKEND_RULES, `dist/${name}`);
+    }
   }
 
   // 3) 汇总
