@@ -52,6 +52,7 @@ config/workspace-attestations/
 # Packaging output & archives
 dist_electron/
 out/
+release-out/
 *.dmg
 *.zip
 

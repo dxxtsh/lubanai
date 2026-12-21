@@ -14,7 +14,7 @@ const __dirname = path.dirname(__filename);
 
 // ── Constants ──
 const APP_NAME = '钉哥联盟 AI 智盘';
-const UPDATE_MANIFEST_URL = 'https://updates.example.com/ai-zhipan/version.json';
+const UPDATE_MANIFEST_URL = 'https://update.186379.xyz/lubanai/version.json';
 const DEFAULT_PORT = 18789;
 const MAX_PORT = 18799;
 const GATEWAY_STARTUP_TIMEOUT = 180000;
