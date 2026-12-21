@@ -101,6 +101,13 @@ function main() {
     fs.mkdirSync(scriptsDest, { recursive: true });
     fs.copyFileSync(patchScriptSrc, path.join(scriptsDest, "patch-openclaw.js"));
 
+    const updatedAt = new Date().toISOString();
+    fs.writeFileSync(
+      path.join(stagingDir, "resources", "version.json"),
+      JSON.stringify({ version, updatedAt }, null, 2) + "\n",
+      "utf8"
+    );
+
     createZip(stagingDir, zipPath);
 
     const sha256 = computeSha256(zipPath);
@@ -110,7 +117,7 @@ function main() {
       url: `${R2_BASE_URL}/releases/${zipName}`,
       sha256,
       size,
-      updatedAt: new Date().toISOString(),
+      updatedAt,
     };
 
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");

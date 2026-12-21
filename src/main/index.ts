@@ -1672,10 +1672,19 @@ async function importSkillFiles(): Promise<void> {
 
 function getCurrentAppVersion(): string {
   try {
+    const resVerPath = path.join(resourcesPath, 'version.json');
+    if (fs.existsSync(resVerPath)) {
+      const data = JSON.parse(fs.readFileSync(resVerPath, 'utf-8'));
+      if (data?.version && String(data.version).trim()) {
+        return String(data.version).trim();
+      }
+    }
+  } catch {}
+  try {
     const pkgPath = path.join(appRoot, 'package.json');
     if (fs.existsSync(pkgPath)) {
       const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
-      if (pkg?.version) return String(pkg.version);
+      if (pkg?.version && String(pkg.version).trim()) return String(pkg.version).trim();
     }
   } catch {}
   return app.getVersion() || '0.0.0';
@@ -1860,6 +1869,20 @@ async function checkForUpdates(): Promise<void> {
       const scriptsDestDir = path.join(appRoot, 'scripts');
       fs.mkdirSync(scriptsDestDir, { recursive: true });
       fs.copyFileSync(patchScriptSrc, path.join(scriptsDestDir, 'patch-openclaw.js'));
+    }
+
+    // Safely sync version field in appRoot/package.json without touching other fields or user data
+    try {
+      const pkgPath = path.join(appRoot, 'package.json');
+      if (fs.existsSync(pkgPath)) {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+        if (pkg && typeof pkg === 'object') {
+          pkg.version = remoteVersion;
+          fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf-8');
+        }
+      }
+    } catch (pkgErr) {
+      console.warn(`[${APP_NAME}] Failed to update package.json version:`, pkgErr);
     }
 
     // Silently run patch-openclaw.js in background
