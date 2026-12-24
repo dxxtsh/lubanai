@@ -177,12 +177,15 @@ const CHAT_PAGE_RULES = [
   {
     id: "custom-provider-display-name",
     critical: true,
-    desc: "将模型选择器中的 provider 'custom' 显示名称映射为 '钉哥联盟 API'",
-    pattern: /var ([a-zA-Z0-9_]+)=\{(?:custom:`钉哥联盟 API`,)?anthropic:`Anthropic`,/g,
-    replace: (m) =>
-      m.includes("custom:`钉哥联盟 API`")
-        ? m
-        : m.replace("anthropic:`Anthropic`,", "custom:`钉哥联盟 API`,anthropic:`Anthropic`,"),
+    desc: "将模型选择器中的 provider 'custom' 显示名称映射为 '自定义 API'",
+    pattern: /var ([a-zA-Z0-9_]+)=\{(?:custom:`(?:钉哥联盟 API|自定义 API)`,)?anthropic:`Anthropic`,/g,
+    replace: (m) => {
+      if (m.includes("custom:`自定义 API`")) return m;
+      if (m.includes("custom:`钉哥联盟 API`")) {
+        return m.replace("custom:`钉哥联盟 API`", "custom:`自定义 API`");
+      }
+      return m.replace("anthropic:`Anthropic`,", "custom:`自定义 API`,anthropic:`Anthropic`,");
+    },
   },
   {
     id: "draft-preview-missing-session",
