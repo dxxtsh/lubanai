@@ -406,6 +406,74 @@ function startConfigServer() {
                 });
                 return;
             }
+            if (req.method === 'POST' && url.pathname === '/api/config/delete-model') {
+                let body = '';
+                req.on('data', (chunk) => (body += chunk));
+                req.on('end', () => {
+                    try {
+                        const { provider, modelId } = JSON.parse(body || '{}');
+                        if (!provider || !modelId || typeof provider !== 'string' || typeof modelId !== 'string') {
+                            res.writeHead(400, { 'Content-Type': 'application/json' });
+                            res.end(JSON.stringify({ ok: false, error: '缺少 provider 或 modelId 参数' }));
+                            return;
+                        }
+                        const cfg = getConfig();
+                        const providers = cfg.models?.providers;
+                        const prov = providers?.[provider];
+                        if (!prov || typeof prov !== 'object' || !Array.isArray(prov.models)) {
+                            res.writeHead(404, { 'Content-Type': 'application/json' });
+                            res.end(JSON.stringify({ ok: false, error: '未找到该提供商或模型列表' }));
+                            return;
+                        }
+                        const beforeLen = prov.models.length;
+                        prov.models = prov.models.filter((m) => String(m?.id ?? '') !== modelId);
+                        if (prov.models.length === beforeLen) {
+                            res.writeHead(404, { 'Content-Type': 'application/json' });
+                            res.end(JSON.stringify({ ok: false, error: '未找到该模型' }));
+                            return;
+                        }
+                        if (prov.models.length === 0) {
+                            delete providers[provider];
+                        }
+                        // If the deleted model was the active primary, fall back to another available model
+                        const deletedKey = `${provider}/${modelId}`;
+                        let nextPrimary = cfg.agents?.defaults?.model?.primary || null;
+                        if (nextPrimary === deletedKey) {
+                            nextPrimary = null;
+                            for (const [pName, pVal] of Object.entries(providers || {})) {
+                                const firstId = Array.isArray(pVal?.models) ? pVal.models.find((m) => m?.id)?.id : null;
+                                if (firstId) {
+                                    nextPrimary = `${pName}/${firstId}`;
+                                    break;
+                                }
+                            }
+                            if (cfg.agents?.defaults?.model) {
+                                if (nextPrimary) {
+                                    cfg.agents.defaults.model.primary = nextPrimary;
+                                }
+                                else {
+                                    delete cfg.agents.defaults.model.primary;
+                                }
+                            }
+                        }
+                        const safe = protectCriticalFields(cfg);
+                        ensureConfigHasGatewayMode(safe);
+                        fs.writeFileSync(configPath, JSON.stringify(safe, null, 2), 'utf-8');
+                        console.log(`[${APP_NAME}] Deleted model: ${deletedKey} (primary -> ${nextPrimary || 'none'})`);
+                        res.writeHead(200, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: true, primary: nextPrimary }));
+                        // Refresh gateway in background so chat panel reflects deletion even without clicking "保存并启动"
+                        restartGateway().catch((err) => {
+                            console.error(`[${APP_NAME}] Failed to restart gateway after delete-model:`, err);
+                        });
+                    }
+                    catch (e) {
+                        res.writeHead(400, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: false, error: e.message }));
+                    }
+                });
+                return;
+            }
             if (req.method === 'POST' && url.pathname === '/api/done') {
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ ok: true }));

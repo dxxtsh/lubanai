@@ -61,6 +61,84 @@ body {
 .check { position: absolute; top: 12px; right: 14px; color: #38bdf8; font-size: 1.1em; display: none; font-weight: bold; }
 .model-card.selected .check { display: block; }
 
+/* Saved custom models independent window below Step 2 */
+.saved-custom-panel {
+    background: rgba(15, 23, 42, 0.6);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 16px;
+    padding: 24px 28px;
+    margin-bottom: 20px;
+    box-shadow: 0 20px 40px rgba(0,0,0,0.4);
+    animation: fadeIn 0.3s ease;
+}
+.saved-custom-panel h4 {
+    color: #38bdf8;
+    font-size: 1.05em;
+    font-weight: 700;
+    margin-bottom: 14px;
+}
+.saved-custom-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.saved-custom-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+}
+.saved-custom-item:hover {
+    border-color: rgba(56,189,248,0.4);
+    background: rgba(56,189,248,0.05);
+}
+.saved-custom-meta {
+    min-width: 0;
+    flex: 1;
+}
+.saved-custom-name {
+    color: #e2e8f0;
+    font-size: 0.9em;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.saved-custom-url {
+    color: #64748b;
+    font-size: 0.78em;
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.saved-custom-del {
+    flex-shrink: 0;
+    padding: 5px 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(239,68,68,0.3);
+    background: rgba(239,68,68,0.1);
+    color: #fca5a5;
+    font-size: 0.8em;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+.saved-custom-del:hover {
+    background: rgba(239,68,68,0.22);
+    border-color: rgba(239,68,68,0.55);
+    color: #fecaca;
+}
+.saved-custom-del:disabled { opacity: 0.5; cursor: wait; }
+
 /* Buy / Register Link */
 .buy-link { display: inline-flex; align-items: center; gap: 4px; color: #38bdf8; text-decoration: none; font-size: 0.85em; margin-top: 8px; font-weight: 500; }
 .buy-link:hover { text-decoration: underline; color: #818cf8; }
@@ -297,6 +375,11 @@ body {
             <button class="btn btn-primary" id="saveBtn" onclick="saveConfig()">保存并启动 🚀</button>
         </div>
     </div>
+
+    <div class="saved-custom-panel" id="savedCustomPanel" style="display:none;">
+        <h4 id="savedCustomPanelTitle">📦 已添加的自定义模型</h4>
+        <div class="saved-custom-list" id="savedCustomList"></div>
+    </div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -337,7 +420,12 @@ function goStep(n) {
         if (i + 1 === n) s.classList.add('active');
     });
 
-    if (n === 2) setupStep2();
+    if (n === 2) {
+        setupStep2();
+    } else {
+        const panel = document.getElementById('savedCustomPanel');
+        if (panel) panel.style.display = 'none';
+    }
 }
 
 function setupStep2() {
@@ -362,20 +450,14 @@ function setupStep2() {
         if (!selectedModel) document.getElementById('customModel').value = '';
     }
 
-    const card = document.querySelector(`#step1 .model-card[data-provider="${selectedProvider}"]`);
-    const buyLink = card ? card.querySelector('.buy-link') : null;
     const linksDiv = document.getElementById('providerLinks');
-    linksDiv.innerHTML = '';
-    if (buyLink) {
-        linksDiv.innerHTML = `
-            <a href="${buyLink.href}" target="_blank">🔑 ${name} — 获取 API Key</a>
-        `;
-    }
-    linksDiv.innerHTML += `
-        <a href="https://platform.minimaxi.com/" target="_blank">🔑 MiniMax — 注册即送免费额度</a>
-        <a href="https://open.bigmodel.cn/" target="_blank">🔑 智谱 GLM — 免费额度高</a>
-        <a href="https://cloud.siliconflow.cn/" target="_blank">🔑 硅基流动 — 多模型聚合，实惠推荐</a>
+    linksDiv.innerHTML = `
+        <a href="https://186379.xyz" target="_blank">🏠 钉哥联盟主页 — 官方主页与教程</a>
+        <a href="https://poyo.ai/zh?affiliate_code=dxxtshb3024a&open_signup=1" target="_blank">🔑 PoYo 多模态网关 — 钉哥推荐，超低价多模型中转</a>
+        <a href="https://platform.deepseek.com/" target="_blank">🔑 DeepSeek 官方 — 原版 API，性价比极高</a>
     `;
+
+    renderSavedCustomModels();
 }
 
 function togglePw() {
@@ -540,11 +622,97 @@ function showToast(msg, isError) {
 }
 
 const savedPrimary = { provider: null, model: null };
+let savedCustomModels = [];
+
+function renderSavedCustomModels() {
+    const panel = document.getElementById('savedCustomPanel');
+    const titleEl = document.getElementById('savedCustomPanelTitle');
+    const list = document.getElementById('savedCustomList');
+    if (!panel || !list) return;
+    const isSupported = selectedProvider === 'custom' || selectedProvider === 'ollama';
+    const items = isSupported ? savedCustomModels.filter(x => x.provider === selectedProvider) : [];
+    if (!isSupported || items.length === 0) {
+        panel.style.display = 'none';
+        list.innerHTML = '';
+        return;
+    }
+    if (titleEl) {
+        titleEl.textContent = selectedProvider === 'ollama' ? '📦 已添加的 Ollama 模型' : '📦 已添加的自定义模型';
+    }
+    panel.style.display = 'block';
+    list.innerHTML = '';
+    items.forEach((item) => {
+        const row = document.createElement('div');
+        row.className = 'saved-custom-item';
+        row.innerHTML = `
+            <div class="saved-custom-meta">
+                <div class="saved-custom-name">${escapeHtml(item.model)}</div>
+                <div class="saved-custom-url">${escapeHtml(item.baseUrl || '未设置 Base URL')}</div>
+            </div>
+            <button type="button" class="saved-custom-del">删除</button>
+        `;
+        row.addEventListener('click', (e) => {
+            if (e.target.closest('.saved-custom-del')) return;
+            document.getElementById('customBase').value = item.baseUrl || '';
+            document.getElementById('customModel').value = item.model || '';
+            if (item.apiKey) document.getElementById('apiKey').value = item.apiKey;
+            showToast(`已填入模型: ${item.model}`);
+        });
+        const delBtn = row.querySelector('.saved-custom-del');
+        let confirmTimer = null;
+        delBtn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (delBtn.dataset.confirming !== '1') {
+                delBtn.dataset.confirming = '1';
+                delBtn.textContent = '确认删除';
+                confirmTimer = setTimeout(() => {
+                    delBtn.dataset.confirming = '';
+                    delBtn.textContent = '删除';
+                }, 3000);
+                return;
+            }
+            if (confirmTimer) clearTimeout(confirmTimer);
+            delBtn.dataset.confirming = '';
+            delBtn.textContent = '删除中...';
+            delBtn.disabled = true;
+            try {
+                const res = await fetch('/api/config/delete-model', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ provider: item.provider, modelId: item.model })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.ok) {
+                    throw new Error(data.error || '删除失败');
+                }
+                savedCustomModels = savedCustomModels.filter(
+                    x => !(x.provider === item.provider && x.model === item.model)
+                );
+                if (document.getElementById('customModel').value.trim() === item.model) {
+                    document.getElementById('customModel').value = '';
+                }
+                const targetCard = document.querySelector(`.model-card[data-provider="${item.provider}"]`);
+                if (targetCard && targetCard.dataset.model === item.model) {
+                    const nextSame = savedCustomModels.find(x => x.provider === item.provider);
+                    targetCard.dataset.model = nextSame ? nextSame.model : '';
+                }
+                renderSavedCustomModels();
+                showToast(`已删除模型: ${item.model}`);
+            } catch (err) {
+                delBtn.disabled = false;
+                delBtn.textContent = '删除';
+                showToast('删除失败: ' + err.message, true);
+            }
+        });
+        list.appendChild(row);
+    });
+}
 
 async function loadConfig() {
     try {
         const res = await fetch('/api/config');
         const cfg = await res.json();
+        savedCustomModels = [];
 
         if (cfg.agents && cfg.agents.defaults && cfg.agents.defaults.model && cfg.agents.defaults.model.primary) {
             const prim = String(cfg.agents.defaults.model.primary);
@@ -564,17 +732,22 @@ async function loadConfig() {
                 const p = cfg.models.providers[providerName];
                 if (!p || typeof p !== 'object') continue;
                 const apiKey = p.apiKey || (p.env && p.env.API_KEY) || '';
-                const isCustomProvider = providerName === 'custom';
-                // Prefill the static custom card so saved models remain usable
-                // without rendering extra "custom" cards into the grid.
-                if (isCustomProvider) {
-                    const customCard = document.querySelector('.model-card[data-provider="custom"]');
-                    if (customCard) {
-                        if (p.baseUrl) customCard.dataset.base = p.baseUrl;
-                        const ids = (Array.isArray(p.models) ? p.models : []).map(m => String(m && m.id)).filter(Boolean);
-                        const pick = ids.includes(String(savedPrimary.model)) ? String(savedPrimary.model) : (ids[0] || '');
-                        if (pick) customCard.dataset.model = pick;
-                        if (apiKey) customCard.dataset.apiKey = apiKey;
+                const isCustomOrOllama = providerName === 'custom' || providerName === 'ollama';
+                // Prefill the static custom/ollama card so saved models remain usable
+                // without rendering extra cards into the grid.
+                if (isCustomOrOllama) {
+                    const staticCard = document.querySelector(`.model-card[data-provider="${providerName}"]`);
+                    const ids = (Array.isArray(p.models) ? p.models : []).map(m => String(m && m.id)).filter(Boolean);
+                    ids.forEach(id => {
+                        savedCustomModels.push({ provider: providerName, baseUrl: p.baseUrl || '', model: id, apiKey });
+                    });
+                    if (staticCard) {
+                        if (p.baseUrl) staticCard.dataset.base = p.baseUrl;
+                        const pick = (savedPrimary.provider === providerName && ids.includes(String(savedPrimary.model)))
+                            ? String(savedPrimary.model)
+                            : (ids[0] || '');
+                        if (pick) staticCard.dataset.model = pick;
+                        if (apiKey) staticCard.dataset.apiKey = apiKey;
                     }
                     continue;
                 }
