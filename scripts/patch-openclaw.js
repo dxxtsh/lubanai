@@ -172,6 +172,20 @@ const CHAT_BACKEND_RULES = [
   },
 ];
 
+/**
+ * openclaw/dist/local-roots-*.js 的媒体白名单补丁:
+ * 将 config/outputs 加入本地媒体白名单，避免 image 工具读取生成的图片时被 path-not-allowed 拦截。
+ */
+const MEDIA_ROOTS_RULES = [
+  {
+    id: "media-local-roots-outputs",
+    critical: true,
+    desc: '将 path.join(resolvedConfigDir, "outputs") 加入 buildMediaLocalRoots',
+    pattern: /path\.join\(resolvedConfigDir,\s*"media"\)(?!,\s*path\.join\(resolvedConfigDir,\s*"outputs"\))/g,
+    replace: 'path.join(resolvedConfigDir, "media"),\n\t\tpath.join(resolvedConfigDir, "outputs")',
+  },
+];
+
 /** assets/chat-page-*.js 的提供商显示名与草稿预览补丁规则 */
 const CHAT_PAGE_RULES = [
   {
@@ -197,6 +211,44 @@ const CHAT_PAGE_RULES = [
       m.includes("/*lubanai-draft-preview*/")
         ? m
         : `return/*lubanai-draft-preview*/((_s,_p)=>({...${n2},sessions:_s.some(x=>x.key===${e2}.sessionKey)?_s.map(x=>x.key===${e2}.sessionKey?Object.assign({},x,_p):x):[{key:${e2}.sessionKey,..._p},..._s]}))(${n2}.sessions,${p2})`,
+  },
+  {
+    id: "chat-history-fetch-limit-500",
+    critical: true,
+    desc: "将 chat.history 每次拉取消息上限从 100 调大到 500",
+    pattern: /,([a-zA-Z0-9_]+)=(?:100|200|400|500),([a-zA-Z0-9_]+)=6e4,([a-zA-Z0-9_]+)=500,/g,
+    replace: (m, v1, v2, v3) => `,${v1}=500,${v2}=6e4,${v3}=500,`,
+  },
+  {
+    id: "chat-history-render-limit-500",
+    critical: true,
+    desc: "将前端聊天历史渲染上限从 100 条调大到 500 条",
+    pattern:
+      /return typeof ([a-zA-Z0-9_]+)!=`number`\|\|!Number\.isFinite\(\1\)\?(?:100|200|400|500):Math\.max\(1,Math\.min\((?:100|200|400|500),Math\.floor\(\1\)\)\)/g,
+    replace: (m, v) =>
+      `return typeof ${v}!=\`number\`||!Number.isFinite(${v})?500:Math.max(1,Math.min(500,Math.floor(${v})))`,
+  },
+  {
+    id: "collapse-single-tool-call",
+    critical: true,
+    desc: "将单条工具调用也折叠进 处理记录 折叠栏，不再散落为 Tool output 卡片",
+    pattern:
+      /if\(([a-zA-Z0-9_]+)===`tool`&&([a-zA-Z0-9_]+)\.messages\.length>(?:1|0)\)\{let (?:[a-zA-Z0-9_]+|__cards)=\2\.messages\.flatMap/g,
+    replace: (m) => m.replace(/\.messages\.length>(?:1|0)\)/, ".messages.length>0)"),
+  },
+  {
+    id: "activity-zh-cn-label",
+    critical: false,
+    desc: "将 Activity: X tools 折叠栏标题汉化为 已处理 X 项操作",
+    pattern: /Activity: \$\{([a-zA-Z0-9_]+)\} tool\$\{\1===1\?``:`s`\}(, includes errors\.)?/g,
+    replace: (_m, v, errPart) => (errPart ? `已处理 \${${v}} 项操作（含异常）` : `已处理 \${${v}} 项操作`),
+  },
+  {
+    id: "activity-zh-cn-footer",
+    critical: false,
+    desc: "将折叠栏底部发送者名称 Activity 汉化为 处理记录",
+    pattern: /<span class="chat-sender-name">Activity<\/span>/g,
+    replace: '<span class="chat-sender-name">处理记录</span>',
   },
 ];
 
@@ -407,6 +459,22 @@ function main() {
     }
     for (const name of chatTargets) {
       patchFile(path.join(OPENCLAW_DIST_DIR, name), CHAT_BACKEND_RULES, `dist/${name}`);
+    }
+
+    const localRootTargets = distEntries.filter((f) => {
+      if (!f.startsWith("local-roots-") || !f.endsWith(".js")) return false;
+      try {
+        return fs.readFileSync(path.join(OPENCLAW_DIST_DIR, f), "utf8").includes("buildMediaLocalRoots");
+      } catch {
+        return false;
+      }
+    });
+    if (localRootTargets.length === 0) {
+      stats.missCritical += 1;
+      console.warn(`${MARK} MISS dist/local-roots-*.js 未找到含 buildMediaLocalRoots 的文件`);
+    }
+    for (const name of localRootTargets) {
+      patchFile(path.join(OPENCLAW_DIST_DIR, name), MEDIA_ROOTS_RULES, `dist/${name}`);
     }
   }
 
