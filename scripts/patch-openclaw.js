@@ -331,22 +331,32 @@ const CHAT_PAGE_RULES = [
         : 'if(e.type===`media`){/*lubanai-local-outputs*/if(/(?:^|[\\\\/])outputs[\\\\/]/i.test(String(e.url||``))){r.push({type:`text`,text:`MEDIA:${e.url}`});continue}if(!ri(e.url)){ii(e.url)&&r.push({type:`text`,text:`MEDIA:${e.url}`});continue}',
   },
   {
+    id: "lubanai-narr-dedup",
+    critical: false,
+    desc: "清理可能重复注入的 __ocNarrKey/旁白助手声明并将 const/let 转为幂等 var",
+    pattern: /(?:\r?\n)?(?:const|var) __ocNarrKey=[\s\S]*?catch\{\}\}\)\(\);/g,
+    replace: (m, offset, fullStr) => {
+      const firstIdx = fullStr.search(/(?:\r?\n)?(?:const|var) __ocNarrKey=/);
+      if (offset !== firstIdx) return "";
+      return m
+        .replace(/^(?:\r?\n)?(?:const|var) __ocNarrKey=/, "\nvar __ocNarrKey=")
+        .replace(/;let __ocNarr=/, ";var __ocNarr=");
+    },
+  },
+  {
     id: "lubanai-narr-helpers",
     critical: false,
     desc: "注入折叠栏旁白记录、中文工具名与 LubanAI 折叠卡片样式",
-    pattern: /import\{[^}]+\}from"\.\/open-external-url-[^"]+\.js";(?:\r?\nconst __ocNarrKey=)?/g,
-    replace: (m) => {
-      if (m.includes("__ocNarrKey")) return m;
-      return (
-        m +
-        `\nconst __ocNarrKey=\`oc-narr-v1\`;let __ocNarr=(()=>{try{return JSON.parse(localStorage.getItem(__ocNarrKey)||\`{}\`)||{}}catch{return{}}})();\n` +
-        `function __ocPutNarr(e,t){let n=typeof e==\`string\`?e.trim():\`\`,r=typeof t==\`string\`?t.trim():\`\`;if(!n||!r||/^\\s*NO_REPLY\\s*$/.test(r)||__ocNarr[n]===r)return;__ocNarr[n]=r;let i=Object.keys(__ocNarr);if(i.length>800)for(let e of i.slice(0,i.length-800))delete __ocNarr[e];try{localStorage.setItem(__ocNarrKey,JSON.stringify(__ocNarr))}catch{}}\n` +
-        `function __ocGetNarr(e){return typeof e==\`string\`&&e.trim()?__ocNarr[e.trim()]||\`\`:typeof e==\`string\`?\`\`:typeof e==\`undefined\`?\`\`:String(e)}\n` +
-        `function __ocToolZh(e){let t=String(e||\`\`).toLowerCase();return({exec:\`执行命令\`,bash:\`执行命令\`,shell:\`执行命令\`,process:\`管理进程\`,read:\`读取文件\`,write:\`写入文件\`,edit:\`修改文件\`,apply_patch:\`修改文件\`,image:\`查看图片\`,web_fetch:\`读取网页\`,web_search:\`联网搜索\`,browser:\`操作浏览器\`,message:\`发送消息\`,memory_search:\`检索记忆\`,memory_get:\`读取记忆\`,sessions_spawn:\`创建子任务\`,sessions_send:\`发送会话消息\`,sessions_list:\`查看会话\`,sessions_history:\`读取会话记录\`,cron:\`定时任务\`,canvas:\`生成画布\`,nodes:\`设备操作\`,tts:\`语音合成\`,image_generate:\`生成图片\`})[t]||\`调用工具\`}\n` +
-        `function __ocToolDesc(e){let t=e.args;if(typeof t==\`string\`)try{t=JSON.parse(t)}catch{}t=t&&typeof t==\`object\`?t:{};let n=t.path||t.file_path||t.filePath||t.file||\`\`;if(n){let e=String(n).replace(/\\\\/g,\`/\`);return e.split(\`/\`).filter(Boolean).pop()||e}if(t.url)return String(t.url).slice(0,60);if(t.query)return String(t.query).slice(0,60);if(t.description)return String(t.description).slice(0,60);let r=t.command||t.cmd||t.script||\`\`;if(r){let e=String(r).replace(/\\s+/g,\` \`).trim();return e.length>56?e.slice(0,56)+\`…\`:e}let i=String(e.name||\`\`);return __ocToolZh(i)===\`调用工具\`?i:\`\`}\n` +
-        `(()=>{try{if(typeof document<\`u\`&&!document.getElementById(\`oc-act-style\`)){let e=document.createElement(\`style\`);e.id=\`oc-act-style\`;e.textContent=\`.oc-act-peek{margin:4px 0 0 2px;padding-left:10px;border-left:2px solid #c9c0b4;color:#8c857b;font-size:13px;line-height:1.5;max-width:640px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.oc-act-body{margin-top:6px;padding:10px 12px;border:1px solid rgba(0,0,0,.08);border-radius:10px;background:rgba(255,255,255,.55);max-width:820px}.oc-act-narr{margin:0 0 10px;padding:2px 0 2px 12px;border-left:3px solid #b9b0a4;color:#5a544c;font-size:13.5px;line-height:1.6;white-space:pre-wrap}.oc-act-step{margin:6px 0;border-radius:6px;background:rgba(0,0,0,.035)}.oc-act-step__row{display:flex;align-items:center;gap:10px;width:100%;padding:7px 12px;border:0;background:transparent;cursor:pointer;text-align:left;font:inherit;font-size:13px;color:inherit}.oc-act-step__st{flex:none}.oc-act-step__st.is-ok{color:#4c8c5a}.oc-act-step__st.is-err{color:#c8463c}.oc-act-step__st.is-run{color:#b08a2e}.oc-act-step__name{flex:none;font-weight:500}.oc-act-step__desc{flex:1;min-width:0;color:#8c857b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.oc-act-step__chev{flex:none;color:#8c857b}.oc-act-step__raw{padding:0 10px 10px}\`;document.head.appendChild(e)}}catch{}})();`
-      );
-    },
+    skipIf: (src) => /\b__ocNarrKey\b/.test(src),
+    pattern: /import\{[^}]+\}from"\.\/open-external-url-[^"]+\.js";/g,
+    replace: (m) =>
+      m +
+      `\nvar __ocNarrKey=\`oc-narr-v1\`;var __ocNarr=(()=>{try{return JSON.parse(localStorage.getItem(__ocNarrKey)||\`{}\`)||{}}catch{return{}}})();\n` +
+      `function __ocPutNarr(e,t){let n=typeof e==\`string\`?e.trim():\`\`,r=typeof t==\`string\`?t.trim():\`\`;if(!n||!r||/^\\s*NO_REPLY\\s*$/.test(r)||__ocNarr[n]===r)return;__ocNarr[n]=r;let i=Object.keys(__ocNarr);if(i.length>800)for(let e of i.slice(0,i.length-800))delete __ocNarr[e];try{localStorage.setItem(__ocNarrKey,JSON.stringify(__ocNarr))}catch{}}\n` +
+      `function __ocGetNarr(e){return typeof e==\`string\`&&e.trim()?__ocNarr[e.trim()]||\`\`:typeof e==\`string\`?\`\`:typeof e==\`undefined\`?\`\`:String(e)}\n` +
+      `function __ocToolZh(e){let t=String(e||\`\`).toLowerCase();return({exec:\`执行命令\`,bash:\`执行命令\`,shell:\`执行命令\`,process:\`管理进程\`,read:\`读取文件\`,write:\`写入文件\`,edit:\`修改文件\`,apply_patch:\`修改文件\`,image:\`查看图片\`,web_fetch:\`读取网页\`,web_search:\`联网搜索\`,browser:\`操作浏览器\`,message:\`发送消息\`,memory_search:\`检索记忆\`,memory_get:\`读取记忆\`,sessions_spawn:\`创建子任务\`,sessions_send:\`发送会话消息\`,sessions_list:\`查看会话\`,sessions_history:\`读取会话记录\`,cron:\`定时任务\`,canvas:\`生成画布\`,nodes:\`设备操作\`,tts:\`语音合成\`,image_generate:\`生成图片\`})[t]||\`调用工具\`}\n` +
+      `function __ocToolDesc(e){let t=e.args;if(typeof t==\`string\`)try{t=JSON.parse(t)}catch{}t=t&&typeof t==\`object\`?t:{};let n=t.path||t.file_path||t.filePath||t.file||\`\`;if(n){let e=String(n).replace(/\\\\/g,\`/\`);return e.split(\`/\`).filter(Boolean).pop()||e}if(t.url)return String(t.url).slice(0,60);if(t.query)return String(t.query).slice(0,60);if(t.description)return String(t.description).slice(0,60);let r=t.command||t.cmd||t.script||\`\`;if(r){let e=String(r).replace(/\\s+/g,\` \`).trim();return e.length>56?e.slice(0,56)+\`…\`:e}let i=String(e.name||\`\`);return __ocToolZh(i)===\`调用工具\`?i:\`\`}\n` +
+      `(()=>{try{if(typeof document<\`u\`&&!document.getElementById(\`oc-act-style\`)){let e=document.createElement(\`style\`);e.id=\`oc-act-style\`;e.textContent=\`.oc-act-peek{margin:4px 0 0 2px;padding-left:10px;border-left:2px solid #c9c0b4;color:#8c857b;font-size:13px;line-height:1.5;max-width:640px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.oc-act-body{margin-top:6px;padding:10px 12px;border:1px solid rgba(0,0,0,.08);border-radius:10px;background:rgba(255,255,255,.55);max-width:820px}.oc-act-narr{margin:0 0 10px;padding:2px 0 2px 12px;border-left:3px solid #b9b0a4;color:#5a544c;font-size:13.5px;line-height:1.6;white-space:pre-wrap}.oc-act-step{margin:6px 0;border-radius:6px;background:rgba(0,0,0,.035)}.oc-act-step__row{display:flex;align-items:center;gap:10px;width:100%;padding:7px 12px;border:0;background:transparent;cursor:pointer;text-align:left;font:inherit;font-size:13px;color:inherit}.oc-act-step__st{flex:none}.oc-act-step__st.is-ok{color:#4c8c5a}.oc-act-step__st.is-err{color:#c8463c}.oc-act-step__st.is-run{color:#b08a2e}.oc-act-step__name{flex:none;font-weight:500}.oc-act-step__desc{flex:1;min-width:0;color:#8c857b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.oc-act-step__chev{flex:none;color:#8c857b}.oc-act-step__raw{padding:0 10px 10px}\`;document.head.appendChild(e)}}catch{}})();`,
   },
   {
     id: "lubanai-narr-tool-start",
@@ -472,6 +482,11 @@ function patchFile(file, rules, label) {
 
   let next = source;
   for (const rule of rules) {
+    if (typeof rule.skipIf === "function" && rule.skipIf(next)) {
+      stats.hit += 1;
+      console.log(`${MARK} HIT  ${label} ${rule.id} (已存在, 跳过)`);
+      continue;
+    }
     let hits = 0;
     try {
       hits = (next.match(rule.pattern) || []).length;
