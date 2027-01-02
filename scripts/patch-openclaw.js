@@ -172,8 +172,7 @@ const CHAT_BACKEND_RULES = [
   },
 ];
 
-/**
- * openclaw/dist/local-roots-*.js 的媒体白名单补丁:
+/** openclaw/dist/local-roots-*.js 的媒体白名单补丁:
  * 将 config/outputs 加入本地媒体白名单，避免 image 工具读取生成的图片时被 path-not-allowed 拦截。
  */
 const MEDIA_ROOTS_RULES = [
@@ -183,6 +182,77 @@ const MEDIA_ROOTS_RULES = [
     desc: '将 path.join(resolvedConfigDir, "outputs") 加入 buildMediaLocalRoots',
     pattern: /path\.join\(resolvedConfigDir,\s*"media"\)(?!,\s*path\.join\(resolvedConfigDir,\s*"outputs"\))/g,
     replace: 'path.join(resolvedConfigDir, "media"),\n\t\tpath.join(resolvedConfigDir, "outputs")',
+  },
+];
+
+/** openclaw/dist/control-ui-*.js 的 CSP 放行补丁: 允许加载 127.0.0.1 本地回环媒体端口 */
+const CONTROL_UI_CSP_RULES = [
+  {
+    id: "csp-allow-loopback-img",
+    critical: true,
+    desc: "在 Control-UI CSP img-src 中放行 http://127.0.0.1:*",
+    pattern: /"img-src 'self' data: blob:(?: http:\/\/127\.0\.0\.1:\*)?"/g,
+    replace: (m) => (m.includes("http://127.0.0.1:*") ? m : '"img-src \'self\' data: blob: http://127.0.0.1:*"'),
+  },
+  {
+    id: "csp-allow-loopback-media",
+    critical: true,
+    desc: "在 Control-UI CSP media-src 中放行 http://127.0.0.1:*",
+    pattern: /"media-src 'self' data: blob:(?: http:\/\/127\.0\.0\.1:\*)?"/g,
+    replace: (m) => (m.includes("http://127.0.0.1:*") ? m : '"media-src \'self\' data: blob: http://127.0.0.1:*"'),
+  },
+];
+
+/** assets/markdown-*.js 的媒体标签放行与 MEDIA: 本地离线渲染补丁 */
+const MARKDOWN_MEDIA_RULES = [
+  {
+    id: "md-allow-video-tag",
+    critical: true,
+    desc: "在 DOMPurify ALLOWED_TAGS 中放行 video 与 source 标签",
+    pattern: /tr\.ul\.img(?:\.video\.source)?`\.split\(`\.\`\)/g,
+    replace: (m) => (m.includes(".video") ? m : "tr.ul.img.video.source`.split(`.`)"),
+  },
+  {
+    id: "md-allow-video-attrs",
+    critical: true,
+    desc: "在 DOMPurify ALLOWED_ATTR 中放行 controls/preload/style 属性",
+    pattern: /,`aria-label`(?:,`controls`,`preload`,`style`)?\](?:\/\*lubanai-video-attr\*\/)?/g,
+    replace: (m) =>
+      m.includes("/*lubanai-video-attr*/") ? m : ",`aria-label`,`controls`,`preload`,`style`]/*lubanai-video-attr*/",
+  },
+  {
+    id: "md-allow-local-media-img-src",
+    critical: true,
+    desc: "在 markdown-it image 渲染器中放行 127.0.0.1/local-media 图片 URL",
+    pattern: /return (?:\(_e\.test\(r\)\|\|\/\^https\?:\\\/\\\/127\\\.0\\\.0\\\.1:\\d\+\\\/local-media\\\/\/i\.test\(r\)\)|_e\.test\(r\))\?`<img class="markdown-inline-image"/g,
+    replace: (m) =>
+      m.includes("local-media")
+        ? m
+        : 'return (_e.test(r)||/^https?:\\/\\/127\\.0\\.0\\.1:\\d+\\/local-media\\//i.test(r))?`<img class="markdown-inline-image"',
+  },
+  {
+    id: "md-rewrite-local-media",
+    critical: true,
+    desc: "将 MEDIA:outputs/... 或 .../outputs/... 自动转为本地 <img>/<video> 与下载链接",
+    pattern: /(?:\/\*lubanai-media-rewrite(?:-v2)?\*\/[\s\S]*?)?function Q\(e,t=\{\}\)\{(?:e=__ocRewriteMedia\(e\);)?let r=I\(t\),i=m\(e\)/g,
+    replace: (m) => {
+      if (m.includes("/*lubanai-media-rewrite-v2*/")) return m;
+      return (
+        `/*lubanai-media-rewrite-v2*/function __ocMediaOrigin(){try{return(typeof window<"u"&&(window.__LUBANAI_LOCAL_MEDIA_ORIGIN__||localStorage.getItem("lubanai_local_media_origin")))||""}catch{return""}}` +
+        `function __ocRewriteMedia(raw){if(typeof raw!=="string"||!raw.includes("MEDIA:"))return raw;const origin=__ocMediaOrigin();if(!origin)return raw;return raw.replace(/(?:^|\\n)[ \\t]*MEDIA:[ \\t]*\`?([^\\n\`]+)\`?/gi,(all,p)=>{const lead=all.startsWith("\\n")?"\\n":"";const clean=String(p||"").trim().replace(/^file:\\/\\//i,"").replace(/\\\\/g,"/");const m=/(?:^|\\/)outputs\\/(.+)$/i.exec(clean);if(!m)return all;const rel=m[1].replace(/^\\/+/, "");if(!rel||rel.includes(".."))return all;const parts=rel.split("/").filter(Boolean);if(!parts.length)return all;const name=parts[parts.length-1];const ext=(name.split(".").pop()||"").toLowerCase();const encRel=parts.map(encodeURIComponent).join("/");const url=origin+"/local-media/"+encRel;if(["png","jpg","jpeg","webp","gif"].includes(ext))return lead+"!["+name+"]("+url+")\\n\\n[查看原图："+name+"]("+url+")";if(["mp4","webm","mov"].includes(ext))return lead+"[[LUBANAI_VIDEO_REL:"+encRel+"|"+name+"]]\\n\\n[打开/下载视频："+name+"]("+url+")";return all;})}` +
+        `function Q(e,t={}){e=__ocRewriteMedia(e);let r=I(t),i=m(e)`
+      );
+    },
+  },
+  {
+    id: "md-render-video-marker",
+    critical: true,
+    desc: "在 markdown-it 渲染后将 [[LUBANAI_VIDEO_REL:...]] 占位符还原为 <video> 标签再经 DOMPurify 清洗",
+    pattern: /(?:\/\*lubanai-video-marker(?:-v2)?\*\/[\s\S]*?)?let d=f\.sanitize\(u,h\);/g,
+    replace: (m) =>
+      m.includes("/*lubanai-video-marker-v2*/")
+        ? m
+        : '/*lubanai-video-marker-v2*/u=u.replace(/\\[\\[LUBANAI_VIDEO_REL:([^|\\]]+)\\|([^\\]]+)\\]\\]/g,(_m,r1,n1)=>{const o=__ocMediaOrigin();const s=o?o+"/local-media/"+r1:"/local-media/"+r1;return `<video src="${s}" controls preload="metadata" style="max-width:100%;border-radius:8px;" title="${n1}"></video>`;});let d=f.sanitize(u,h);',
   },
 ];
 
@@ -249,6 +319,16 @@ const CHAT_PAGE_RULES = [
     desc: "将折叠栏底部发送者名称 Activity 汉化为 处理记录",
     pattern: /<span class="chat-sender-name">Activity<\/span>/g,
     replace: '<span class="chat-sender-name">处理记录</span>',
+  },
+  {
+    id: "chat-page-local-outputs-media",
+    critical: true,
+    desc: "将含 outputs/ 本地绝对路径的 MEDIA: 交由 Markdown 本地媒体渲染器处理",
+    pattern: /if\(e\.type===`media`\)\{(?:\/\*lubanai-local-outputs\*\/if\([^\n]+?continue\})?if\(!ri\(e\.url\)\)\{ii\(e\.url\)&&r\.push\(\{type:`text`,text:`MEDIA:\$\{e\.url\}`\}\);continue\}/g,
+    replace: (m) =>
+      m.includes("/*lubanai-local-outputs*/")
+        ? m
+        : 'if(e.type===`media`){/*lubanai-local-outputs*/if(/(?:^|[\\\\/])outputs[\\\\/]/i.test(String(e.url||``))){r.push({type:`text`,text:`MEDIA:${e.url}`});continue}if(!ri(e.url)){ii(e.url)&&r.push({type:`text`,text:`MEDIA:${e.url}`});continue}',
   },
   {
     id: "lubanai-narr-helpers",
@@ -509,6 +589,24 @@ function main() {
     for (const name of chatPageTargets) {
       patchFile(path.join(ASSETS_DIR, name), CHAT_PAGE_RULES, `assets/${name}`);
     }
+
+    const markdownTargets = entries.filter((f) => {
+      if (!f.startsWith("markdown-") || !f.endsWith(".js")) return false;
+      try {
+        return fs.readFileSync(path.join(ASSETS_DIR, f), "utf8").includes("ALLOWED_TAGS:");
+      } catch {
+        return false;
+      }
+    });
+    if (markdownTargets.length === 0) {
+      stats.missCritical += 1;
+      console.warn(
+        `${MARK} MISS assets/markdown-*.js 未找到 (assets 目录内没有 markdown-*.js, 可能文件名或打包结构已变化)`
+      );
+    }
+    for (const name of markdownTargets) {
+      patchFile(path.join(ASSETS_DIR, name), MARKDOWN_MEDIA_RULES, `assets/${name}`);
+    }
   } else {
     stats.missCritical += 1;
     console.warn(`${MARK} MISS assets 目录不存在: ${path.relative(PROJECT_ROOT, ASSETS_DIR)}`);
@@ -562,6 +660,22 @@ function main() {
     }
     for (const name of localRootTargets) {
       patchFile(path.join(OPENCLAW_DIST_DIR, name), MEDIA_ROOTS_RULES, `dist/${name}`);
+    }
+
+    const controlUiTargets = distEntries.filter((f) => {
+      if (!f.startsWith("control-ui-") || !f.endsWith(".js")) return false;
+      try {
+        return fs.readFileSync(path.join(OPENCLAW_DIST_DIR, f), "utf8").includes("buildControlUiCspHeader");
+      } catch {
+        return false;
+      }
+    });
+    if (controlUiTargets.length === 0) {
+      stats.missCritical += 1;
+      console.warn(`${MARK} MISS dist/control-ui-*.js 未找到含 buildControlUiCspHeader 的文件`);
+    }
+    for (const name of controlUiTargets) {
+      patchFile(path.join(OPENCLAW_DIST_DIR, name), CONTROL_UI_CSP_RULES, `dist/${name}`);
     }
   }
 

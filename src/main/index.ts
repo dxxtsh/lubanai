@@ -386,6 +386,13 @@ function execAsync(cmd: string, timeoutMs: number): Promise<string> {
 // ── Mini HTTP Server for Config.html ──
 function startConfigServer(): Promise<number> {
   return new Promise((resolve, reject) => {
+    const outputsDir = path.resolve(path.join(configDir, 'outputs'));
+    try {
+      fs.mkdirSync(outputsDir, { recursive: true });
+    } catch (err: any) {
+      console.warn(`[${APP_NAME}] Failed to ensure outputs dir (${outputsDir}): ${err?.message || err}`);
+    }
+
     const server = http.createServer(async (req, res) => {
       const url = new URL(req.url || '/', `http://${req.headers.host}`);
 
@@ -695,6 +702,145 @@ function startConfigServer(): Promise<number> {
         } else {
           res.writeHead(404);
           res.end('Channels.html not found');
+        }
+        return;
+      }
+
+      if (url.pathname.startsWith('/local-media/')) {
+        const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+        const isLoopbackOrigin = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin);
+        const corsHeaders: Record<string, string> = isLoopbackOrigin
+          ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' }
+          : {};
+
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, {
+            ...corsHeaders,
+            'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+            'Access-Control-Allow-Headers': 'Range',
+          });
+          res.end();
+          return;
+        }
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.writeHead(405, corsHeaders);
+          res.end('Method Not Allowed');
+          return;
+        }
+
+        const LOCAL_MEDIA_MIME: Record<string, string> = {
+          '.png': 'image/png',
+          '.jpg': 'image/jpeg',
+          '.jpeg': 'image/jpeg',
+          '.webp': 'image/webp',
+          '.gif': 'image/gif',
+          '.mp4': 'video/mp4',
+          '.webm': 'video/webm',
+          '.mov': 'video/quicktime',
+        };
+
+        let rawRel = '';
+        try {
+          rawRel = decodeURIComponent(url.pathname.slice('/local-media/'.length));
+        } catch {
+          res.writeHead(400, corsHeaders);
+          res.end('Bad Request');
+          return;
+        }
+        if (!rawRel || rawRel.includes('\0') || rawRel.includes('\\')) {
+          res.writeHead(403, corsHeaders);
+          res.end('Forbidden');
+          return;
+        }
+
+        const outputsRoot = path.resolve(path.join(configDir, 'outputs'));
+        const resolved = path.resolve(outputsRoot, rawRel);
+        const rel = path.relative(outputsRoot, resolved);
+        if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+          res.writeHead(403, corsHeaders);
+          res.end('Forbidden');
+          return;
+        }
+
+        const ext = path.extname(resolved).toLowerCase();
+        const mimeType = LOCAL_MEDIA_MIME[ext];
+        if (!mimeType) {
+          res.writeHead(403, corsHeaders);
+          res.end('Forbidden');
+          return;
+        }
+
+        try {
+          const realRoot = fs.existsSync(outputsRoot) ? fs.realpathSync(outputsRoot) : outputsRoot;
+          const realFile = fs.realpathSync(resolved);
+          const realRel = path.relative(realRoot, realFile);
+          if (!realRel || realRel.startsWith('..') || path.isAbsolute(realRel)) {
+            res.writeHead(403, corsHeaders);
+            res.end('Forbidden');
+            return;
+          }
+          const stat = fs.statSync(realFile);
+          if (!stat.isFile()) {
+            res.writeHead(404, corsHeaders);
+            res.end('Not Found');
+            return;
+          }
+
+          const totalSize = stat.size;
+          const baseHeaders: Record<string, string | number> = {
+            ...corsHeaders,
+            'Content-Type': mimeType,
+            'Accept-Ranges': 'bytes',
+            'Cache-Control': 'private, max-age=3600',
+            'X-Content-Type-Options': 'nosniff',
+          };
+
+          const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
+          if (rangeHeader) {
+            const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+            if (!m || (!m[1] && !m[2])) {
+              res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${totalSize}` });
+              res.end();
+              return;
+            }
+            let start = m[1] ? parseInt(m[1], 10) : Math.max(0, totalSize - parseInt(m[2], 10));
+            let end = m[2] ? (m[1] ? parseInt(m[2], 10) : totalSize - 1) : totalSize - 1;
+            if (isNaN(start) || isNaN(end) || start < 0 || start >= totalSize || end < start) {
+              res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${totalSize}` });
+              res.end();
+              return;
+            }
+            if (end >= totalSize) end = totalSize - 1;
+            res.writeHead(206, {
+              ...baseHeaders,
+              'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+              'Content-Length': end - start + 1,
+            });
+            if (req.method === 'HEAD') {
+              res.end();
+              return;
+            }
+            fs.createReadStream(realFile, { start, end }).pipe(res);
+            return;
+          }
+
+          res.writeHead(200, {
+            ...baseHeaders,
+            'Content-Length': totalSize,
+          });
+          if (req.method === 'HEAD') {
+            res.end();
+            return;
+          }
+          fs.createReadStream(realFile).pipe(res);
+        } catch (err: any) {
+          if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
+            res.writeHead(404, corsHeaders);
+            res.end('Not Found');
+          } else {
+            res.writeHead(500, corsHeaders);
+            res.end('Internal Server Error');
+          }
         }
         return;
       }
@@ -1009,6 +1155,12 @@ function createWindow(): void {
     if (!currentUrl.startsWith(`http://127.0.0.1:${gatewayPort}`)) return;
     gatewayLoadRetryCount = 0;
     renderCrashRecoveryCount = 0;
+    if (configServerPort) {
+      const mediaOrigin = `http://127.0.0.1:${configServerPort}`;
+      mainWindow.webContents.executeJavaScript(
+        `try{window.__LUBANAI_LOCAL_MEDIA_ORIGIN__=${JSON.stringify(mediaOrigin)};localStorage.setItem('lubanai_local_media_origin',${JSON.stringify(mediaOrigin)});}catch{}`,
+      ).catch(() => {});
+    }
     mainWindow.webContents.insertCSS(`
       .chat-sidebar > div {
         flex: 1;
