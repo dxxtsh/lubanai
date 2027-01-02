@@ -84,7 +84,7 @@ function main() {
 
   const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), "lubanai-release-"));
   try {
-    // 仅打包白名单产物: dist/、resources/、scripts/patch-openclaw.js
+    // 仅打包白名单产物: dist/、resources/、scripts/patch-openclaw.js、scripts/save-artifact.mjs
     for (const dirName of ["dist", "resources"]) {
       const srcDir = path.join(PROJECT_ROOT, dirName);
       if (!fs.existsSync(srcDir)) {
@@ -93,13 +93,15 @@ function main() {
       copyDirRecursiveSync(srcDir, path.join(stagingDir, dirName));
     }
 
-    const patchScriptSrc = path.join(PROJECT_ROOT, "scripts", "patch-openclaw.js");
-    if (!fs.existsSync(patchScriptSrc)) {
-      throw new Error("缺少必需文件: scripts/patch-openclaw.js");
-    }
     const scriptsDest = path.join(stagingDir, "scripts");
     fs.mkdirSync(scriptsDest, { recursive: true });
-    fs.copyFileSync(patchScriptSrc, path.join(scriptsDest, "patch-openclaw.js"));
+    for (const scriptName of ["patch-openclaw.js", "save-artifact.mjs"]) {
+      const scriptSrc = path.join(PROJECT_ROOT, "scripts", scriptName);
+      if (!fs.existsSync(scriptSrc)) {
+        throw new Error(`缺少必需文件: scripts/${scriptName}`);
+      }
+      fs.copyFileSync(scriptSrc, path.join(scriptsDest, scriptName));
+    }
 
     const updatedAt = new Date().toISOString();
     fs.writeFileSync(

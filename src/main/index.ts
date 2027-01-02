@@ -320,6 +320,32 @@ function ensureConfigStructure(): void {
   } catch (e) {
     console.error(`[${APP_NAME}] Failed to validate config structure:`, e);
   }
+  ensureWorkspaceMediaRule();
+}
+
+function ensureWorkspaceMediaRule(): void {
+  const MARKER = '<!-- lubanai-media-output-rule -->';
+  try {
+    const rulePath = path.join(resourcesPath, 'AGENTS.media-rule.md');
+    if (!fs.existsSync(rulePath)) return;
+    const ruleText = fs.readFileSync(rulePath, 'utf-8').trim();
+    if (!ruleText) return;
+
+    const wsDir = path.join(appRoot, '.openclaw', 'workspace');
+    fs.mkdirSync(wsDir, { recursive: true });
+    const agentsMdPath = path.join(wsDir, 'AGENTS.md');
+    if (fs.existsSync(agentsMdPath)) {
+      const existing = fs.readFileSync(agentsMdPath, 'utf-8');
+      if (existing.includes(MARKER)) return;
+      const sep = existing.endsWith('\n') ? '\n' : '\n\n';
+      fs.writeFileSync(agentsMdPath, existing + sep + ruleText + '\n', 'utf-8');
+    } else {
+      fs.writeFileSync(agentsMdPath, `# AGENTS.md - Your Workspace\n\n${ruleText}\n`, 'utf-8');
+    }
+    console.log(`[${APP_NAME}] Synced media output rule to workspace/AGENTS.md`);
+  } catch (e) {
+    console.warn(`[${APP_NAME}] Failed to sync workspace media rule:`, e);
+  }
 }
 
 function hasModelConfigured(): boolean {
@@ -2235,18 +2261,20 @@ async function checkForUpdates(): Promise<void> {
     }
     backedUp = true;
 
-    // Whitelist overwrite ONLY: dist/, resources/, scripts/patch-openclaw.js
+    // Whitelist overwrite ONLY: dist/, resources/, scripts/patch-openclaw.js, scripts/save-artifact.mjs
     for (const dirName of ['dist', 'resources']) {
       const patchDir = path.join(patchRoot, dirName);
       if (fs.existsSync(patchDir)) {
         copyDirRecursiveSync(patchDir, path.join(appRoot, dirName));
       }
     }
-    const patchScriptSrc = path.join(patchRoot, 'scripts', 'patch-openclaw.js');
-    if (fs.existsSync(patchScriptSrc)) {
-      const scriptsDestDir = path.join(appRoot, 'scripts');
-      fs.mkdirSync(scriptsDestDir, { recursive: true });
-      fs.copyFileSync(patchScriptSrc, path.join(scriptsDestDir, 'patch-openclaw.js'));
+    for (const scriptName of ['patch-openclaw.js', 'save-artifact.mjs']) {
+      const scriptSrc = path.join(patchRoot, 'scripts', scriptName);
+      if (fs.existsSync(scriptSrc)) {
+        const scriptsDestDir = path.join(appRoot, 'scripts');
+        fs.mkdirSync(scriptsDestDir, { recursive: true });
+        fs.copyFileSync(scriptSrc, path.join(scriptsDestDir, scriptName));
+      }
     }
 
     // Safely sync version field in appRoot/package.json without touching other fields or user data
