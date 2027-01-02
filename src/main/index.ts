@@ -34,9 +34,17 @@ function getTrayImage(): { image: NativeImage | string; isTemplate: boolean } {
   if (process.platform === 'darwin') {
     const trayTemplatePath = path.join(appRoot, 'assets', 'trayTemplate.png');
     if (fs.existsSync(trayTemplatePath)) {
-      const img = nativeImage.createFromPath(trayTemplatePath);
+      let img = nativeImage.createFromPath(trayTemplatePath);
+      const size = img.getSize();
+      if (size.width > 22 || size.height > 22) {
+        img = img.resize({ width: 18, height: 18, quality: 'best' });
+      }
       img.setTemplateImage(true);
       return { image: img, isTemplate: true };
+    }
+    if (fs.existsSync(iconPath)) {
+      const img = nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18, quality: 'best' });
+      return { image: img, isTemplate: false };
     }
   }
   return { image: iconPath, isTemplate: false };
