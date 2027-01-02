@@ -203,6 +203,51 @@ const CONTROL_UI_CSP_RULES = [
   },
 ];
 
+/** openclaw/dist/openclaw-tools-*.js 的媒体收口补丁: image_generate / video_generate 落盘后自动收口到 config/outputs/ */
+const OPENCLAW_TOOLS_MEDIA_RULES = [
+  {
+    id: "openclaw-tools-sink-helper",
+    critical: true,
+    desc: "注入 __lubanaiSinkArtifact 助手（动态调用 scripts/save-artifact.mjs 收口至 config/outputs/）",
+    skipIf: (src) => src.includes("async function __lubanaiSinkArtifact("),
+    pattern: /async function executeImageGenerationJob\(params\)\s*\{/g,
+    replace: (m) =>
+      `async function __lubanaiSinkArtifact(saved) {\n` +
+      `\tif (!saved || typeof saved.path !== "string" || !saved.path) return saved;\n` +
+      `\ttry {\n` +
+      `\t\tconst { pathToFileURL } = await import("node:url");\n` +
+      `\t\tconst pathMod = (await import("node:path")).default;\n` +
+      `\t\tconst root = process.env.OPENCLAW_HOME || process.cwd();\n` +
+      `\t\tconst mod = await import(pathToFileURL(pathMod.resolve(root, "scripts", "save-artifact.mjs")).href);\n` +
+      `\t\tif (typeof mod?.saveArtifact === "function") {\n` +
+      `\t\t\tconst res = await mod.saveArtifact(saved.path);\n` +
+      `\t\t\tif (res?.absolutePath) return { ...saved, path: res.absolutePath, id: res.fileName || saved.id };\n` +
+      `\t\t}\n` +
+      `\t} catch {}\n` +
+      `\treturn saved;\n` +
+      `}\n` +
+      m,
+  },
+  {
+    id: "openclaw-tools-image-generate-sink",
+    critical: true,
+    desc: "image_generate 落盘后自动经 __lubanaiSinkArtifact 收口到 config/outputs/",
+    skipIf: (src) => src.includes("/*lubanai-sink-image*/"),
+    pattern: /const savedImages = await Promise\.all\(result\.images\.map\(\(image\) => saveMediaBuffer\(image\.buffer, image\.mimeType, "tool-image-generation", mediaMaxBytes, params\.filename \|\| image\.fileName\)\)\);/g,
+    replace:
+      'const savedImages = /*lubanai-sink-image*/await Promise.all(result.images.map(async (image) => __lubanaiSinkArtifact(await saveMediaBuffer(image.buffer, image.mimeType, "tool-image-generation", mediaMaxBytes, params.filename || image.fileName))));',
+  },
+  {
+    id: "openclaw-tools-video-generate-sink",
+    critical: true,
+    desc: "video_generate 落盘后自动经 __lubanaiSinkArtifact 收口到 config/outputs/",
+    skipIf: (src) => src.includes("/*lubanai-sink-video*/"),
+    pattern: /const saved = await saveMediaBuffer\(video\.buffer, video\.mimeType, "tool-video-generation", mediaMaxBytes, params\.filename \|\| video\.fileName\);/g,
+    replace:
+      'const saved = /*lubanai-sink-video*/await __lubanaiSinkArtifact(await saveMediaBuffer(video.buffer, video.mimeType, "tool-video-generation", mediaMaxBytes, params.filename || video.fileName));',
+  },
+];
+
 /** assets/markdown-*.js 的媒体标签放行与 MEDIA: 本地离线渲染补丁 */
 const MARKDOWN_MEDIA_RULES = [
   {
@@ -691,6 +736,22 @@ function main() {
     }
     for (const name of controlUiTargets) {
       patchFile(path.join(OPENCLAW_DIST_DIR, name), CONTROL_UI_CSP_RULES, `dist/${name}`);
+    }
+
+    const openclawToolsTargets = distEntries.filter((f) => {
+      if (!f.startsWith("openclaw-tools-") || !f.endsWith(".js")) return false;
+      try {
+        return fs.readFileSync(path.join(OPENCLAW_DIST_DIR, f), "utf8").includes("executeImageGenerationJob");
+      } catch {
+        return false;
+      }
+    });
+    if (openclawToolsTargets.length === 0) {
+      stats.missCritical += 1;
+      console.warn(`${MARK} MISS dist/openclaw-tools-*.js 未找到含 executeImageGenerationJob 的文件`);
+    }
+    for (const name of openclawToolsTargets) {
+      patchFile(path.join(OPENCLAW_DIST_DIR, name), OPENCLAW_TOOLS_MEDIA_RULES, `dist/${name}`);
     }
   }
 
